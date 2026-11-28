@@ -2176,7 +2176,8 @@ const XR=(()=>{
     else { fadeWalls(); catcher.visible=false; }
     if(carry){ scene.remove(carry.box); carry=null; } S.grab=-1; S.press=null;
     room.updateMatrixWorld(true); S.boxes=fixtures.map(f=>({f,box:new THREE.Box3().setFromObject(f)}));
-    fixtures.forEach(f=>f.traverse(c=>{ if(c.userData.tapKey) S.boxes.unshift({f,tap:c,box:new THREE.Box3().setFromObject(c).expandByScalar(0.04)}); })); // the bath tap is its own target, a little larger so it is easy to hit S.hover=[null,null]; glow.visible=false; // boxes for pointing at items with a controller
+    fixtures.forEach(f=>f.traverse(c=>{ if(c.userData.tapKey) S.boxes.unshift({f,tap:c,box:new THREE.Box3().setFromObject(c).expandByScalar(0.04)}); })); // each tap (bath, basin) is its own target, a little larger so it is easy to hit
+    S.hover=[null,null]; glow.visible=false; // boxes for pointing at items with a controller
     renderer.shadowMap.needsUpdate=true; }
 
   // ----- headset: point at an item, hold the trigger to move it, A / B to try other models -----
