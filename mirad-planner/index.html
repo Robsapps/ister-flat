@@ -67,6 +67,8 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .stats dt{font-size:12px;color:var(--muted)}
 .stats dd{margin:0;font-family:var(--font-display);font-size:18px;font-weight:500;font-variant-numeric:tabular-nums}
 .items{display:flex;flex-direction:column;gap:6px}
+.psec{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:10px 0 2px}
+.psec:first-child{margin-top:0}
 .pick{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;align-items:center}
 .pick:has(.multi),.pick:has(.psearch){align-items:start}
 .pick:has(.psearch)>label{padding-top:9px}
@@ -449,7 +451,12 @@ function fillSelect(sel,all,q,keep){
 }
 // tile selects and fixture checkboxes
 [["wallTile","wall"],["floorTile","floor"]].forEach(([id,k])=>{ Object.entries(TILES[k]).forEach(([key,t])=>{ const o=document.createElement("option"); o.value=key; o.textContent=t.name; $(id).appendChild(o); }); });
-ITEMS.forEach(it=>{
+// left panel order (Rob): basin, bath, shower, WC, then taps, cupboards, extras and accessories. Only the display order; ITEMS keeps the placing order.
+const PANEL_ORDER=[["Main pieces",["vanity","tub","shower","wc"]],["Taps",["basintap","bathtap","showerset"]],["Cupboards",["underbasin","cabinet","mirror"]],["Screens and heating",["tubscreen","radiator"]],["Accessories",["brush","paper","soap"]]];
+const PANEL_ITEMS=[]; PANEL_ORDER.forEach(([title,keys])=>keys.forEach((k,i)=>{ const it=ITEMS.find(x=>x.key===k); if(it) PANEL_ITEMS.push(Object.assign({},it,{section:i===0?title:null})); }));
+ITEMS.forEach(it=>{ if(!PANEL_ITEMS.some(x=>x.key===it.key)) PANEL_ITEMS.push(it); });
+PANEL_ITEMS.forEach(it=>{
+  if(it.section){ const h=document.createElement("div"); h.className="psec"; h.textContent=it.section; $("items").appendChild(h); }
   const row=document.createElement("div"); row.className="pick";
   const l=document.createElement("label"); const c=document.createElement("input");
   c.type="checkbox"; c.id="item-"+it.key; l.appendChild(c); l.appendChild(document.createTextNode(it.label));
@@ -999,16 +1006,47 @@ function showerColumn(g,x,set,m){
 }
 // Laufen The New Classic ceramic accessories, wall-mounted
 function lathe(g,mat,prof,x,y,z){ const m=new THREE.Mesh(new THREE.LatheGeometry(prof.map(([r,h])=>new THREE.Vector2(r,h)),32),mat); m.position.set(x,y,z); m.castShadow=true; g.add(m); return m; }
-function soapDispenser(g,x,y){ const c=lathe(g,BASIN_MAT.white,[[0.001,0],[0.03,0.005],[0.045,0.04],[0.048,0.1],[0.045,0.13],[0.001,0.13]],x,y,0.055);
+function soapDispenser(g,x,y){ if(partModel(g,CUR_TAPS.soap,{key:"soap",x,y:y-0.05,z:0,mode:"wall",max:0.6})) return; const c=lathe(g,BASIN_MAT.white,[[0.001,0],[0.03,0.005],[0.045,0.04],[0.048,0.1],[0.045,0.13],[0.001,0.13]],x,y,0.055);
   box(g,BASIN_MAT.white,0.06,0.12,0.03,x,y+0.07,0.015); cyl(g,MAT.chrome,0.014,0.014,0.04,x,y+0.15,0.055); box(g,MAT.chrome,0.06,0.008,0.012,x+0.025,y+0.172,0.055); }
-function paperHolder(g,x,y){ const sh=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,0.02,40),BASIN_MAT.white); sh.scale.set(1,1,0.6); sh.position.set(x,y,0.07); sh.castShadow=true; g.add(sh);
+function paperHolder(g,x,y){ if(partModel(g,CUR_TAPS.paper,{key:"paper",x,y:y-0.1,z:0,mode:"wall",max:0.6})) return; const sh=new THREE.Mesh(new THREE.CylinderGeometry(0.1,0.1,0.02,40),BASIN_MAT.white); sh.scale.set(1,1,0.6); sh.position.set(x,y,0.07); sh.castShadow=true; g.add(sh);
   box(g,BASIN_MAT.white,0.06,0.05,0.04,x,y-0.02,0.02); const bar=cyl(g,MAT.chrome,0.006,0.006,0.12,x-0.05,y-0.07,0.08); bar.rotation.z=Math.PI/2;
   const roll=cyl(g,WC_MAT.seat,0.055,0.055,0.1,x-0.005,y-0.075,0.085); roll.rotation.z=Math.PI/2; }
-function brushHolder(g,x,y){ lathe(g,BASIN_MAT.white,[[0.001,0],[0.025,0.005],[0.045,0.04],[0.05,0.1],[0.052,0.145],[0.046,0.145],[0.04,0.03],[0.001,0.02]],x,y,0.06);
+function brushHolder(g,x,y){ const bp=CUR_TAPS.brush; if(bp&&partModel(g,bp,/nasten|zaves|wall/.test(norm(bp.name||""))?{key:"brush",x,y,z:0,mode:"wall",max:0.8}:{key:"brush",x,y:0,z:0.08,mode:"deck",max:0.8})) return; lathe(g,BASIN_MAT.white,[[0.001,0],[0.025,0.005],[0.045,0.04],[0.05,0.1],[0.052,0.145],[0.046,0.145],[0.04,0.03],[0.001,0.02]],x,y,0.06);
   box(g,BASIN_MAT.white,0.06,0.1,0.02,x,y+0.08,0.01); cyl(g,MAT.chrome,0.007,0.007,0.34,x,y+0.29,0.06); }
+// ---------- manufacturer models for the smaller parts (taps, shower sets, showers, bath screens, accessories) ----------
+// The model keeps its real size (a similar model is stretched to the product's own size). anchor: x,y,z in the parent's space;
+// mode "wall": its back on the wall plane z, bottom at y; "deck"/"floor": centred on x,z, bottom at y; dx,dz: the direction its front faces.
+const PART_KEYS=new Set(["underbasin","basintap","bathtap","showerset","shower","tubscreen","paper","brush","soap"]);
+function partMat(prod,key){ const f=prod.finish;
+  if(key==="paper"||key==="brush"||key==="soap") return (f==="chrome"||f==="steel"||f==="gold"||f==="gun"||f==="black"&&!/keram|ceram/.test(norm(prod.name)))?tapMat(f):ceramicMat(prod);
+  if(key==="underbasin") return FURN_MAT[f]||FURN_MAT.gloss;
+  return tapMat(f); }
+function partModel(g,prod,a){
+  const file=prod&&mfOf(prod); if(!file) return false;
+  const m=OFFICIAL[file]; if(!m){ requestModel(file); return false; }
+  const sz=m.box.getSize(new THREE.Vector3()), big=Math.max(sz.x,sz.y,sz.z);
+  if(big<0.02||big>(a.max||1)) return false; // a file that is clearly not this kind of part: keep the drawn look
+  let kx=1,ky=1,kz=1;
+  if(prod.sim&&a.w&&a.d){ kx=a.w/Math.max(sz.x,0.01); kz=a.d/Math.max(sz.z,0.01); ky=a.h?a.h/Math.max(sz.y,0.01):1; }
+  const O=new THREE.Group(); O.position.set(a.x,a.y,a.z); O.rotation.y=Math.atan2(a.dx??0,a.dz??1); g.add(O);
+  if(a.top!=null) O.position.y=Math.max(0,a.top-sz.y*ky); // hung so its top is at a.top
+  if(a.xFrom!=null) O.position.x=a.xFrom+a.xDir*sz.x*kx/2; // starts at xFrom and runs in xDir
+  const G=new THREE.Group(); G.scale.set(kx,ky,kz); O.add(G);
+  const cx=(m.box.min.x+m.box.max.x)/2, cz=(m.box.min.z+m.box.max.z)/2;
+  G.position.set(-cx*kx,-m.box.min.y*ky,(a.mode==="wall"?-m.box.min.z:-cz)*kz);
+  const mat=a.mat||partMat(prod,a.key);
+  m.geos.forEach(geo=>{ let mt=mat;
+    if(a.glassy){ const b=geo.boundingBox, s3=b.getSize(new THREE.Vector3()); if(Math.min(s3.x,s3.y,s3.z)<0.015&&Math.max(s3.x,s3.y,s3.z)>0.3) mt=MAT.glass; } // thin large sheets are the glass
+    const me=new THREE.Mesh(geo,mt); me.castShadow=mt!==MAT.glass; me.receiveShadow=true; G.add(me); });
+  return O; }
 function basinTap(G,x,top,bowlZ,fallback){
   const t=CUR_TAPS.basin; if(!t) return fallback();
-  wallSpout(G,x,top+0.17,Math.max(0.15,bowlZ-0.02),tapMat(t.finish),t.id.includes("ciriculus"));
+  const T=new THREE.Group(); T.userData.tapKey="basintap"; G.add(T); // the basin tap is its own item: press and hold it to see other taps
+  const onWall=/nasten|zo steny|do steny|podomiet|stena|wall/.test(norm(t.name))||t.style==="wall";
+  const done=partModel(T,t,onWall?{key:"basintap",x,y:top+0.08,z:0,mode:"wall",max:0.6}:{key:"basintap",x,y:top,z:clamp(bowlZ-0.2,0.04,0.12),mode:"deck",max:0.6});
+  if(!done){ if(t.id.startsWith("cat-")&&!onWall){ mixer(T,x,top,0.055,false,tapMat(t.finish)); } else wallSpout(T,x,top+0.17,Math.max(0.15,bowlZ-0.02),tapMat(t.finish),t.id.includes("ciriculus")); }
+  T.updateMatrixWorld(true); const hb=new THREE.Box3().setFromObject(T), hs=new THREE.Vector3(), hc=new THREE.Vector3(); hb.getSize(hs); hb.getCenter(hc); G.updateMatrixWorld(true); G.worldToLocal(hc);
+  const grip=new THREE.Mesh(new THREE.BoxGeometry(hs.x+0.06,hs.y+0.06,hs.z+0.06),MAT.chrome); grip.position.copy(hc); grip.visible=false; T.add(grip);
 }
 // single-lever basin mixer (example; taps are sold separately)
 function mixer(g,x,yBase,z,tall,mat){
@@ -1126,7 +1164,8 @@ function buildTub(g,pr,w,d,sPos,out=0){
   // taps (examples, not included): floor-standing for freestanding baths, wall spout otherwise
   // bath screen standing on the front rim, starting at the end that sits in the corner
   const sc=CUR_TAPS.screen;
-  if(sc&&(kind==="builtin"||kind==="backtowall")){
+  if(sc&&(kind==="builtin"||kind==="backtowall")&&partModel(g,sc,{key:"tubscreen",xFrom:sPos===0?ox+0.01:ox+W-0.01,xDir:sPos===0?1:-1,x:0,y:rimY,z:oz+D-0.035,mode:"deck",glassy:true,mat:MAT.chrome,max:2.2})){} // the manufacturer's model
+  else if(sc&&(kind==="builtin"||kind==="backtowall")){
     const fz=oz+D-0.035, y0=rimY, Hs=1.4, left=sPos===0, x0=left?ox+0.01:ox+W-0.01, dir=left?1:-1;
     const pane=(a,b,z,yb,h)=>box(g,MAT.glass,Math.abs(b-a),h,0.006,(a+b)/2,yb+h/2,z);
     box(g,MAT.chrome,0.02,Hs,0.025,x0+dir*0.005,y0+Hs/2,fz); // wall profile
@@ -1161,6 +1200,7 @@ function bathTapModel(g0,bt,o){ let g=g0; // o: x,y (rim height),z (wall side), 
   const m=tapMat(bt.finish); let st=tapStyle(bt);
   if(st==="floor"&&!(o.y===0)) st="deck";
   if(o.rim&&st!=="floor") st="deck";
+  if(partModel(g0,bt,st==="floor"?{key:"bathtap",x:o.x,y:0,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:1.4}:st==="deck"?{key:"bathtap",x:o.x,y:o.y,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:0.7}:{key:"bathtap",x:o.x,y:o.y+0.12,z:o.z,mode:"wall",dx:o.dx,dz:o.dz,max:0.7})) return; // the manufacturer's model
   const {x,z,dx,dz}=o, px=dz, pz=dx; // perpendicular to the spout direction
   const wallG=()=>{ const h=new THREE.Group(); h.position.z=z; g.add(h); return h; }; // wall taps are drawn from the wall surface at z
   if(st==="exposed") exposedBathMixer(wallG(),x,o.y+0.2,m);
@@ -1250,8 +1290,12 @@ function officialFixture(g,p,pr,m,w,d){
     const T=new THREE.Group(); T.position.x=cx; g.add(T);
     if(CUR_TAPS.basin) basinTap(T,0,top,Math.max(0.15,dm*0.5),()=>{}); else mixer(T,0,top,0.06,pr.kind==="bowl",MAT.chrome);
     const ub=CUR_TAPS.underBasin;
-    if(ub&&ub.style!=="countertop"&&y>0.3){ const uh=Math.min(ub.h/100,y-0.1); cabinetBox(g,cx,y-uh,ub.w/100,uh,ub.d/100,FURN_MAT[ub.finish]||FURN_MAT.oak,[{x0:0,x1:1,y0:0,y1:1,drawer:true}],"none"); }
+    if(ub&&y>0.3&&partModel(g,ub,{key:"underbasin",x:cx,y:0,top:y,z:0,mode:"wall",w:(ub.w||60)/100,d:(ub.d||45)/100,h:Math.min((ub.h||50)/100,y-0.1),max:1.6})){} // the cabinet's own model under the basin
+    else if(ub&&ub.style!=="countertop"&&y>0.3){ const uh=Math.min(ub.h/100,y-0.1); cabinetBox(g,cx,y-uh,ub.w/100,uh,ub.d/100,FURN_MAT[ub.finish]||FURN_MAT.oak,[{x0:0,x1:1,y0:0,y1:1,drawer:true}],"none"); }
   }
+  if(p.key==="tub"&&CUR_TAPS.screen&&pr.kind!=="freestanding"){ const sc=CUR_TAPS.screen, left=(p.s||0)<5, x0=left?cx-sz.x*kx/2+0.01:cx+sz.x*kx/2-0.01, dir=left?1:-1;
+    if(!partModel(g,sc,{key:"tubscreen",xFrom:x0,xDir:dir,x:0,y:top,z:dm-0.035,mode:"deck",glassy:true,mat:MAT.chrome,max:2.2})){ // the drawn screen: a fixed glass panel on a wall profile
+      box(g,MAT.chrome,0.02,1.4,0.025,x0,top+0.7,dm-0.035); box(g,MAT.glass,0.75,1.4,0.006,x0+dir*0.385,top+0.705,dm-0.035); } }
   if(p.key==="tub"){ const bt=CUR_TAPS.bath;
     if(bt){ const tg=new THREE.Group(); tg.userData.tapKey="bathtap"; g.add(tg);
       if(pr.kind==="freestanding"&&tapStyle(bt)==="floor") bathTapModel(tg,bt,{x:cx-sz.x*kx/2-0.13,y:0,z:dm/2,dx:1,dz:0});
@@ -1269,7 +1313,8 @@ function makeFixture(p,s){
     buildTub(g,pr,w,d,p.s,(p.out||0)/100);
   } else if(p.key==="shower"){
     const frame=pr.frame==="black"?TAP_MAT.black:pr.frame==="white"?MAT.white:MAT.chrome, left=p.s===0;
-    if(pr.type==="walkin"){ // tiled floor with a long drain and one fixed glass panel on a wall bracket
+    if(partModel(g,pr,{key:"shower",x:w/2,y:0,z:0,mode:"wall",w,d,h:pr.h?pr.h/100:null,glassy:true,mat:frame,max:2.6})){} // the manufacturer's model (glass sheets drawn as glass)
+    else if(pr.type==="walkin"){ // tiled floor with a long drain and one fixed glass panel on a wall bracket
       box(g,MAT.chrome,w*0.7,0.004,0.06,w/2,0.003,0.1);
       const gw=(pr.glass||100)/100, gx=left?gw/2:w-gw/2;
       box(g,MAT.glass,gw,2.0,0.008,gx,1.0,d-0.01); box(g,frame,0.02,2.0,0.03,left?0.01:w-0.01,1.0,d-0.01);
@@ -1300,6 +1345,7 @@ function makeFixture(p,s){
     }
     const ss=CUR_TAPS.shower, sm=ss?tapMat(ss.finish):MAT.chrome;
     if(pr.type==="box"){} // the Box Simple comes with its own shower
+    else if(ss&&partModel(g,ss,{key:"showerset",x:w/2,y:0,top:2.15,z:0,mode:"wall",max:2.6})){} // the manufacturer's model
     else if(ss&&ss.column) showerColumn(g,w/2,ss,sm);
     else { // concealed mixer with a ceiling-arm rain head and a hand shower on a rail
     cyl(g,sm,0.15,0.15,0.012,w/2,2.1,d/2); box(g,sm,0.02,0.02,d/2,w/2,2.12,d/4);
@@ -1444,7 +1490,7 @@ function build(s){
   const lz=textSprite(`${s.W} cm`); lz.position.set(-0.4,H+0.25,W/2); room.add(lz); labels.push(lz);
   const fit=placeItems(s);
   CUR_DECOR=$("decor").checked;
-  CUR_TAPS={basin:s.items.includes("basintap")?s.picks.basintap:null, bath:s.items.includes("bathtap")?s.picks.bathtap:null, screen:s.items.includes("tubscreen")?s.picks.tubscreen:null, soap:s.items.includes("soap"), underBasin:s.items.includes("underbasin")?s.picks.underbasin:null, paper:s.items.includes("paper"), brush:s.items.includes("brush"), shower:s.items.includes("__none__")?null:(s.items.includes("showerset")?s.picks.showerset:null)};
+  CUR_TAPS={basin:s.items.includes("basintap")?s.picks.basintap:null, bath:s.items.includes("bathtap")?s.picks.bathtap:null, screen:s.items.includes("tubscreen")?s.picks.tubscreen:null, soap:s.items.includes("soap")?(s.picks.soap||true):null, underBasin:s.items.includes("underbasin")?s.picks.underbasin:null, paper:s.items.includes("paper")?(s.picks.paper||true):null, brush:s.items.includes("brush")?(s.picks.brush||true):null, shower:s.items.includes("__none__")?null:(s.items.includes("showerset")?s.picks.showerset:null)};
   lastPlaced=fit.placed; PLANT_DONE=false;
   fixtures=fit.placed.filter(p=>!p.attached).map(p=>makeFixture(p,s)); fixtures.forEach(f=>room.add(f));
   // material colours are written as sRGB hex codes; convert them once to linear so blacks stay black and colours match the catalogue
@@ -1466,7 +1512,7 @@ function renderCart(placed){
   const ul=$("cart"); ul.textContent=""; let total=0; const notes=[];
   const order=["paper","brush","soap","underbasin","tub","bathtap","shower","showerset","vanity","basintap","mirror","wc","radiator","cabinet"];
   placed.slice().sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key)).forEach(p=>{
-    if(p.key==="underbasin"){ const v=placed.find(q=>q.key==="vanity"); const ok=v&&((v.prod.kind==="bowl"&&p.prod.style==="countertop")||(["furniture","double"].includes(v.prod.kind)&&p.prod.style==="undershelf")); if(!ok) return; }
+    if(p.key==="underbasin"){ const v=placed.find(q=>q.key==="vanity"); const ok=v&&((v.prod.id.startsWith("cat-")&&mfOf(v.prod))||(v.prod.kind==="bowl"&&p.prod.style==="countertop")||(["furniture","double"].includes(v.prod.kind)&&p.prod.style==="undershelf")); if(!ok) return; }
     const lines=p.prod.parts?p.prod.parts:(p.qty>1?[{...p.prod,name:`${p.qty} × ${p.prod.name}`,price:p.prod.price*p.qty}]:[p.prod]);
     lines.forEach(x=>{
       const li=document.createElement("li");
@@ -1747,9 +1793,12 @@ $("photoBtn").addEventListener("click",async()=>{
 // ---------- swap carousel: press and hold an item, let go, and the other models of that kind line up on the right of the screen.
 // Slide left or right to scroll through them; when it settles, the one in the middle goes into the room straight away.
 let swapper=null;
+function tapPreview(g,prod,key){ // a tap on its own, for the carousel
+  if(key==="basintap"){ if(!partModel(g,prod,{key,x:0,y:0,z:0,mode:"deck",max:0.6})) mixer(g,0,0,0,false,tapMat(prod.finish)); return; }
+  bathTapModel(g,prod,{x:0,y:tapStyle(prod)==="floor"?0:0.6,z:0,dx:0,dz:1}); }
 function previewOf(prod,p){
   const keepDecor=CUR_DECOR, keepPlant=PLANT_DONE; CUR_DECOR=false; PLANT_DONE=true;
-  let inner; try{ if(p.tapOnly){ inner=new THREE.Group(); bathTapModel(inner,prod,{x:0,y:tapStyle(prod)==="floor"?0:0.6,z:0,dx:0,dz:1}); } else inner=makeFixture(Object.assign({},p,{prod,w:prod.w||p.w,d:prod.d||p.d,uid:"preview"}),lastState); } finally { CUR_DECOR=keepDecor; PLANT_DONE=keepPlant; }
+  let inner; try{ if(p.tapOnly){ inner=new THREE.Group(); tapPreview(inner,prod,p.key); } else inner=makeFixture(Object.assign({},p,{prod,w:prod.w||p.w,d:prod.d||p.d,uid:"preview"}),lastState); } finally { CUR_DECOR=keepDecor; PLANT_DONE=keepPlant; }
   inner.position.set(0,0,0); inner.rotation.set(0,0,0);
   inner.traverse(o=>{ const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[]; ms.forEach(m=>{ if(m.userData.lin) return; m.userData.lin=true; if(m.color) m.color.convertSRGBToLinear(); if(m.emissive) m.emissive.convertSRGBToLinear(); }); o.castShadow=false; });
   const bb=new THREE.Box3().setFromObject(inner), sz=new THREE.Vector3(), c=new THREE.Vector3(); bb.getSize(sz); bb.getCenter(c);
@@ -1767,7 +1816,7 @@ const swShade=(()=>{ const c=document.createElement("canvas"); c.width=256; c.he
 // models with their own look first. The left panel still lists every product.
 const LOOK_SKIP=new Set(["id","cat","name","price","url","brand","thumb","est","w","d","h","parts","glass","y0","m3d","mf","sim"]);
 function lookKey(p){ if(!p.id.startsWith("cat-")||MODEL_GEO[p.id]) return "own:"+p.id;
-  if(MODELS_REACHABLE&&OFF_KEYS.has(p.cat)&&mfOf(p)) return "mf:"+p.cat+":"+mfOf(p)+":"+(p.finish||"")+":"+(p.color||""); // same model file in the same colour = one look; other colours stay // a model file only counts where the planner draws it (not taps or showers yet)
+  if(MODELS_REACHABLE&&(OFF_KEYS.has(p.cat)||PART_KEYS.has(p.cat))&&mfOf(p)) return "mf:"+p.cat+":"+mfOf(p)+":"+(p.finish||"")+":"+(p.color||""); // same model file in the same colour = one look; other colours stay // a model file only counts where the planner draws it (not taps or showers yet)
   return p.cat+"|"+(p.cat==="bathtap"?tapStyle(p):"")+"|"+Object.keys(p).filter(k=>!LOOK_SKIP.has(k)).sort().map(k=>k+"="+p[k]).join(","); }
 // Products whose details differ but whose drawn look comes out the same (same parts, same colours, only the size differs) are one look too:
 // each generic look is drawn once off-screen and compared by its parts and colours.
@@ -1775,7 +1824,7 @@ const LOOK_SIG=new Map();
 function drawnSig(prod,place){
   const ck=place.key+"#"+lookKey(prod); if(LOOK_SIG.has(ck)) return LOOK_SIG.get(ck);
   const keepDecor=CUR_DECOR, keepPlant=PLANT_DONE; CUR_DECOR=false; PLANT_DONE=true; let g=null, sig=ck;
-  try{ if(place.tapOnly){ g=new THREE.Group(); bathTapModel(g,prod,{x:0,y:0.6,z:0,dx:0,dz:1}); }
+  try{ if(place.tapOnly){ g=new THREE.Group(); tapPreview(g,prod,place.key); }
     else g=makeFixture(Object.assign({},place,{prod,w:prod.w||place.w,d:prod.d||place.d,uid:"sig"}),lastState);
     const parts=[]; g.traverse(o=>{ if(!o.isMesh) return; const m=Array.isArray(o.material)?o.material[0]:o.material, pos=o.geometry&&o.geometry.attributes.position;
       parts.push((o.geometry?o.geometry.type:"")+":"+(pos?pos.count:0)+":"+(m&&m.color?m.color.getHexString():"")+(m&&m.map?"t":"")+(m&&m.metalness>0.5?"m":"")+(m&&m.transparent?"g":""));
@@ -1787,7 +1836,7 @@ function lookGroups(all,cur){ const own=[], gen=new Map();
   const c0=(cur||all[0]||{}).cat; if(c0) all=PRODUCTS.filter(p=>p.cat===c0); // always the whole range: a search typed in the left panel must never hide products (Rob's originals above all) from the carousel
   const mfg=new Map();
   all.forEach(p=>{ const k=lookKey(p); if(k.startsWith("own:")) own.push(p); else { const m=k.startsWith("mf:")?mfg:gen; if(!m.has(k)) m.set(k,[]); m.get(k).push(p); } });
-  const cat=(all[0]||{}).cat, place=!cat||typeof lastPlaced==="undefined"?null:cat==="bathtap"?{key:"bathtap",uid:"bathtap",tapOnly:true}:lastPlaced.find(q=>q.key===cat&&!q.attached);
+  const cat=(all[0]||{}).cat, place=!cat||typeof lastPlaced==="undefined"?null:(cat==="bathtap"||cat==="basintap")?{key:cat,uid:cat,tapOnly:true}:lastPlaced.find(q=>q.key===cat&&!q.attached);
   if(place&&gen.size>1){ const merged=new Map(); gen.forEach(ms=>{ const sg=drawnSig(ms[0],place); if(!merged.has(sg)) merged.set(sg,[]); merged.get(sg).push(...ms); }); gen.clear(); merged.forEach((ms,k)=>gen.set(k,ms)); }
   const list=[...own], groups=own.map(()=>1);
   [mfg,gen].forEach(m=>m.forEach(ms=>{ list.push(cur&&ms.includes(cur)?cur:ms[0]); groups.push(ms.length); }));
