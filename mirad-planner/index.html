@@ -580,7 +580,7 @@ const orbit=new THREE.OrbitControls(camera,renderer.domElement);
 let DRAG_SIGN=1; try{ if(localStorage.getItem("mirad-revDrag")==="1") DRAG_SIGN=-1; }catch(e){}
 function applyDragSign(){ orbit.rotateSpeed=-1*DRAG_SIGN; }
 applyDragSign(); $("revDrag").checked=DRAG_SIGN<0; $("revDrag").addEventListener("change",()=>{ DRAG_SIGN=$("revDrag").checked?-1:1; try{ localStorage.setItem("mirad-revDrag",DRAG_SIGN<0?"1":"0"); }catch(e){} applyDragSign(); });
-orbit.enableDamping=true; orbit.maxPolarAngle=Math.PI/2.05; orbit.minDistance=0.05; orbit.maxDistance=60; // Rob: close-ups of products
+orbit.enableDamping=true; orbit.maxPolarAngle=Math.PI/2.05; orbit.minDistance=0.05; orbit.maxDistance=20; // Rob: close-ups of products
 // Rob (29 Nov): zoom right up to a product. The wheel / trackpad pinch moves towards what is under the pointer (the turning point follows),
 // so you can get close to anything, not only to the middle of the room. Touch pinch stays with OrbitControls.
 window.addEventListener("wheel",e=>{
@@ -588,7 +588,7 @@ window.addEventListener("wheel",e=>{
   e.preventDefault(); e.stopImmediatePropagation();
   const r=renderer.domElement.getBoundingClientRect(), v=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1), rc=new THREE.Raycaster(); rc.setFromCamera(v,camera);
   const hit=rc.intersectObjects(scene.children,true).find(h=>h.object.visible&&!(h.object.material&&h.object.material.opacity<0.5)&&h.distance>0.02);
-  const dist=camera.position.distanceTo(orbit.target), amt=Math.max(-0.5,Math.min(0.5,(e.ctrlKey?e.deltaY*3:e.deltaY)/400));
+  const dist=camera.position.distanceTo(orbit.target), amt=Math.max(-0.15,Math.min(0.15,(e.ctrlKey?e.deltaY*3:e.deltaY)/700)); // gentle steps, like before
   if(amt<0){ // in: camera and turning point both move a step towards the point under the pointer
     const P=hit?hit.point:camera.position.clone().add(rc.ray.direction.clone().multiplyScalar(dist)), gap=camera.position.distanceTo(P);
     if(gap<0.12) return; const k=Math.min(-amt,1-0.12/gap);
@@ -1089,6 +1089,7 @@ function partModel(g,prod,a){
   if(a.top!=null) O.position.y=(a.lowAt!=null&&sz.y*ky<0.9)?a.lowAt:Math.max(0,a.top-sz.y*ky); // hung so its top is at a.top (a short rail or holder set hangs from lowAt instead)
   if(a.xFrom!=null) O.position.x=a.xFrom+a.xDir*sz.x*kx/2; // starts at xFrom and runs in xDir
   if(a.zFront!=null) O.position.z=Math.max(0,a.zFront-sz.z*kz); // its front edge at zFront
+  if(a.fromBack!=null){ const off=a.fromBack+sz.z*kz/2; O.position.x+=(a.dx??0)*off; O.position.z+=(a.dz??1)*off; } // its back edge a.fromBack in front of x,z (a deck set on the rim, not in the wall)
   const G=new THREE.Group(); G.scale.set(kx,ky,kz); O.add(G);
   const cx=(m.box.min.x+m.box.max.x)/2, cz=(m.box.min.z+m.box.max.z)/2;
   let baseY=m.box.min.y;
@@ -1278,7 +1279,7 @@ function buildTub(g,pr,w,d,sPos,out=0){
     if(free){ const st=tapStyle(bt); // floor column beside it; a wall tap on the wall behind when the bath is close to it, else on the rim
       if(st==="floor") bathTapModel(tg,bt,{x:ox-0.13,y:0,z:cz,dx:1,dz:0});
       else if(st!=="deck"&&out<0.45) bathTapModel(tg,bt,{x:cx,y:rimY,z:-out,dx:0,dz:1});
-      else bathTapModel(tg,bt,{x:ox+0.1,y:rimY,z:cz,dx:1,dz:0,rim:true}); }
+      else bathTapModel(tg,bt,{x:ox+0.02,y:rimY,z:cz,dx:1,dz:0,rim:true}); }
     else if(kind==="corner") bathTapModel(tg,bt,{x:sPos===0?0.3:w-0.3,y:rimY,z:0,dx:0,dz:1});
     else bathTapModel(tg,bt,{x:ox+W/2,y:rimY,z:0,dx:0,dz:1});
     tg.updateMatrixWorld(true); const hb=new THREE.Box3().setFromObject(tg), hs=new THREE.Vector3(), hc=new THREE.Vector3(); hb.getSize(hs); hb.getCenter(hc);
@@ -1287,7 +1288,7 @@ function buildTub(g,pr,w,d,sPos,out=0){
 // bath taps: the shape follows the product (wall, concealed, thermostat, on the rim, floor-standing) so swapping shows a real difference
 function tapStyle(p){ const n=norm(p.name||"");
   if(p.style==="floor"||/stojan|podlah|volne stoj|freestand|floor/.test(n)) return "floor";
-  if(p.style==="deck"||/otvor|na okraj|deck|rim/.test(n)) return "deck";
+  if(p.style==="deck"||/otvor|[3-6] ?-?otv\b|na okraj|deck|rim/.test(n)) return "deck"; // "5-otv." = a 5-hole set on the bath rim
   if(/termost|thermost/.test(n)) return "thermo";
   if(p.style==="wall"||/podomiet|podomit|concealed|built-in/.test(n)) return "concealed";
   return "exposed"; }
@@ -1295,8 +1296,8 @@ function bathTapModel(g0,bt,o){ let g=g0; // o: x,y (rim height),z (wall side), 
   const m=tapMat(bt.finish); let st=tapStyle(bt);
   if(st==="floor"&&!(o.y===0)) st="deck";
   if(o.rim&&st!=="floor") st="deck";
-  if(partModel(g0,bt,st==="floor"?{key:"bathtap",x:o.x,y:0,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:1.4}:st==="deck"?{key:"bathtap",x:o.x,y:o.y,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:0.7}:{key:"bathtap",x:o.x,y:o.y+0.12,z:o.z,mode:"wall",dx:o.dx,dz:o.dz,max:0.7})) return; // the manufacturer's model
-  const {x,z,dx,dz}=o, px=dz, pz=dx; // perpendicular to the spout direction
+  if(partModel(g0,bt,st==="floor"?{key:"bathtap",x:o.x,y:0,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:1.4}:st==="deck"?{key:"bathtap",x:o.x,y:o.y,z:o.z,mode:"deck",dx:o.dx,dz:o.dz,max:0.7,fromBack:o.rim?0:0.03}:{key:"bathtap",x:o.x,y:o.y+0.12,z:o.z,mode:"wall",dx:o.dx,dz:o.dz,max:0.7})) return; // the manufacturer's model
+  const {z,dx,dz}=o, x=o.x+(o.rim?0.08:0), px=dz, pz=dx; // perpendicular to the spout direction (a drawn rim tap sits a little in from the end)
   const wallG=()=>{ const h=new THREE.Group(); h.position.z=z; g.add(h); return h; }; // wall taps are drawn from the wall surface at z
   if(st==="exposed") exposedBathMixer(wallG(),x,o.y+0.2,m);
   else if(st==="concealed") wallSpout(wallG(),x,o.y+0.2,0.2,m,true);
@@ -1420,7 +1421,7 @@ function officialFixture(g,p,pr,m,w,d){
   if(p.key==="tub"){ const bt=CUR_TAPS.bath;
     if(bt){ const tg=new THREE.Group(); tg.userData.tapKey="bathtap"; g.add(tg);
       if(pr.kind==="freestanding"&&tapStyle(bt)==="floor") bathTapModel(tg,bt,{x:cx-sz.x*kx/2-0.13,y:0,z:dm/2,dx:1,dz:0});
-      else if(pr.kind==="freestanding"&&(p.out||0)>=45) bathTapModel(tg,bt,{x:cx-sz.x*kx/2+0.1,y:top,z:dm/2,dx:1,dz:0,rim:true});
+      else if(pr.kind==="freestanding"&&(p.out||0)>=45) bathTapModel(tg,bt,{x:cx-sz.x*kx/2+0.02,y:top,z:dm/2,dx:1,dz:0,rim:true});
       else bathTapModel(tg,bt,{x:cx,y:top,z:pr.kind==="freestanding"?-(p.out||0)/100:0,dx:0,dz:1});
       tg.updateMatrixWorld(true); const hb=new THREE.Box3().setFromObject(tg), hs=new THREE.Vector3(), hc=new THREE.Vector3(); hb.getSize(hs); hb.getCenter(hc);
       const grip=new THREE.Mesh(new THREE.BoxGeometry(hs.x+0.08,hs.y+0.08,hs.z+0.08),MAT.chrome); grip.position.copy(hc); grip.visible=false; tg.add(grip); } }
@@ -1838,10 +1839,11 @@ function fadeWalls(){
   Object.values(wallGroups).forEach(g=>{
     const n=g.userData.n;
     let outside=false;
-    if(view==="orbit"){
-      if(n[1]===-1) outside=p.z<-W/2; if(n[1]===1) outside=p.z>W/2;
-      if(n[0]===-1) outside=p.x<-L/2; if(n[0]===1) outside=p.x>L/2;
-    }
+    // Rob (29 Nov): from outside, every wall between you and the room is see-through, in any view (also when you walk out of the door).
+    // A wall counts once you are at its inner face or behind it, so standing inside the wall's thickness never blocks the view.
+    const m=0.05;
+    if(n[1]===-1) outside=p.z<-W/2+m; if(n[1]===1) outside=p.z>W/2-m;
+    if(n[0]===-1) outside=p.x<-L/2+m; if(n[0]===1) outside=p.x>L/2-m;
     sig+=outside?1:0; if(outside) fadedWalls.add(g.userData.key);
     fixtures.forEach(f=>{ if(f.userData.key==="mirror"&&f.userData.wall===g.userData.key) f.visible=!outside; });
     g.children.forEach(m=>{ if(m.material&&m.material.map){ m.material.opacity=outside?0.12:1; m.material.depthWrite=!outside; } else m.visible=!outside; m.castShadow=!outside; });
@@ -1886,7 +1888,9 @@ function planLoad(js){ const o=JSON.parse(js); undoBusy=true;
     if(el.type==="checkbox"||el.type==="radio") el.checked=o.v[k]; else el.value=o.v[k]; });
   MANUAL=JSON.parse(JSON.stringify(o.m)); setSwing(o.sw); if(typeof syncWin==="function"&&$("winFields")) syncWin();
   if(typeof swapper!=="undefined"&&swapper&&typeof closeSwapper==="function") closeSwapper();
-  rebuild(); undoBusy=false; undoButtons(); }
+  const cam={p:camera.position.clone(),q:camera.quaternion.clone(),t:orbit.target.clone(),v:view}; // Rob: undo/redo change the plan, never where you stand
+  rebuild(); if(view===cam.v){ camera.position.copy(cam.p); camera.quaternion.copy(cam.q); orbit.target.copy(cam.t); if(view!=="walk") orbit.update(); }
+  undoBusy=false; undoButtons(); }
 function noteStep(){ if(undoBusy) return; clearTimeout(undoT); undoT=setTimeout(()=>{ const s=planSnap(); if(UNDO[UNDO.length-1]===s) return; UNDO.push(s); if(UNDO.length>100) UNDO.shift(); REDO.length=0; undoButtons(); },400); }
 function undoButtons(){ if($("undoBtn")){ $("undoBtn").disabled=UNDO.length<2; $("redoBtn").disabled=!REDO.length; } }
 function undo(){ clearTimeout(undoT); if(UNDO.length<2) return; REDO.push(UNDO.pop()); planLoad(UNDO[UNDO.length-1]); }
