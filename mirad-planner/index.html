@@ -281,6 +281,8 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <button type="button" data-view="top" aria-pressed="false">Plan</button>
       <button type="button" data-view="orbit" aria-pressed="true">3D</button>
       <button type="button" data-view="walk" aria-pressed="false">Walk</button>
+      <button type="button" id="undoBtn" title="Undo (Ctrl+Z / ⌘Z)" aria-label="Undo" disabled>↶</button>
+      <button type="button" id="redoBtn" title="Redo (Ctrl+Shift+Z / ⌘⇧Z)" aria-label="Redo" disabled>↷</button>
     </div>
     <div class="photos"><button type="button" class="photo" id="photoBtn">Save photo</button><button type="button" class="photo hd" id="hdBtn" title="Five high-resolution pictures from several angles, in one zip file">HD photos</button></div>
     <div class="hint" id="hint"></div>
@@ -578,7 +580,25 @@ const orbit=new THREE.OrbitControls(camera,renderer.domElement);
 let DRAG_SIGN=1; try{ if(localStorage.getItem("mirad-revDrag")==="1") DRAG_SIGN=-1; }catch(e){}
 function applyDragSign(){ orbit.rotateSpeed=-1*DRAG_SIGN; }
 applyDragSign(); $("revDrag").checked=DRAG_SIGN<0; $("revDrag").addEventListener("change",()=>{ DRAG_SIGN=$("revDrag").checked?-1:1; try{ localStorage.setItem("mirad-revDrag",DRAG_SIGN<0?"1":"0"); }catch(e){} applyDragSign(); });
-orbit.enableDamping=true; orbit.maxPolarAngle=Math.PI/2.05; orbit.minDistance=0.25; orbit.maxDistance=60; // Rob: close-ups of products
+orbit.enableDamping=true; orbit.maxPolarAngle=Math.PI/2.05; orbit.minDistance=0.05; orbit.maxDistance=60; // Rob: close-ups of products
+// Rob (29 Nov): zoom right up to a product. The wheel / trackpad pinch moves towards what is under the pointer (the turning point follows),
+// so you can get close to anything, not only to the middle of the room. Touch pinch stays with OrbitControls.
+window.addEventListener("wheel",e=>{
+  if(e.target!==renderer.domElement||typeof swapper!=="undefined"&&swapper||!orbit.enabled||typeof view!=="undefined"&&view!=="orbit") return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const r=renderer.domElement.getBoundingClientRect(), v=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1), rc=new THREE.Raycaster(); rc.setFromCamera(v,camera);
+  const hit=rc.intersectObjects(scene.children,true).find(h=>h.object.visible&&!(h.object.material&&h.object.material.opacity<0.5)&&h.distance>0.02);
+  const dist=camera.position.distanceTo(orbit.target), amt=Math.max(-0.5,Math.min(0.5,(e.ctrlKey?e.deltaY*3:e.deltaY)/400));
+  if(amt<0){ // in: camera and turning point both move a step towards the point under the pointer
+    const P=hit?hit.point:camera.position.clone().add(rc.ray.direction.clone().multiplyScalar(dist)), gap=camera.position.distanceTo(P);
+    if(gap<0.12) return; const k=Math.min(-amt,1-0.12/gap);
+    camera.position.lerp(P,k); orbit.target.lerp(P,k);
+  } else { // out: straight back from the turning point
+    const off=camera.position.clone().sub(orbit.target), d=Math.min(orbit.maxDistance,Math.max(0.05,off.length())*(1+amt));
+    camera.position.copy(orbit.target).add(off.setLength(d));
+  }
+  orbit.update(); if(typeof invalidate==="function") invalidate();
+},{passive:false,capture:true});
 
 // soft studio reflections for glossy tiles, chrome and mirrors
 let envOK=false;
@@ -1296,7 +1316,15 @@ function bathTapModel(g0,bt,o){ let g=g0; // o: x,y (rim height),z (wall side), 
 }
 // ---------- official manufacturer models (Laufen, Geberit): loaded on demand on the public page, the generic look until then ----------
 const OFFICIAL={}, OFF_STATE={}, OFF_KEYS=new Set(["tub","vanity","wc","cabinet","mirror","bidet","urinal"]);
-const MODELS_REACHABLE=!!window.__forceModels||(!(window.claude&&window.claude.use)&&location.protocol!=="file:");
+// In the Claude artifact the model files can't come from the public site, so the build packs them into a few files published with the page (packs/model-packN.bin).
+const PACKS=/*PACKS*/null, PACK_BUF={};
+const MODELS_REACHABLE=!!window.__forceModels||!!PACKS||(!(window.claude&&window.claude.use)&&location.protocol!=="file:");
+function loadModelFile(file,ok,fail){
+  if(!PACKS){ offLoader.load("models/catalogue/"+file+".glb",ok,undefined,fail); return; }
+  const e=PACKS.files[file]; if(!e){ fail(); return; }
+  const n=e[0]; PACK_BUF[n]=PACK_BUF[n]||fetch("packs/model-pack"+n+".bin").then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  PACK_BUF[n].then(buf=>offLoader.parse(buf.slice(e[1],e[1]+e[2]),"",ok,fail)).catch(fail);
+}
 const OFF_WRONG={}; // files checked by eye that show a different product (a cabinet for a toilet, a dispenser for a mirror): keep the drawn look
 const OFF_BACKWARDS=new Set(); // files checked by eye that face the wall: turned round when loaded
 // every model file was checked by eye in the room (data/model-orient.json): q = quarter turns about x, y, z to stand it upright with its back to the wall.
@@ -1315,7 +1343,7 @@ function dequant(geo){ // KHR_mesh_quantization stores positions as normalised i
 function requestModel(file){
   if(OFFICIAL[file]||OFF_STATE[file]||!MODELS_REACHABLE||!THREE.GLTFLoader) return; OFF_STATE[file]="loading";
   if(!offLoader){ offLoader=new THREE.GLTFLoader(); if(window.MeshoptDecoder) offLoader.setMeshoptDecoder(window.MeshoptDecoder); }
-  offLoader.load("models/catalogue/"+file+".glb",gl=>{
+  loadModelFile(file,gl=>{
     const geos=[]; gl.scene.updateMatrixWorld(true);
     gl.scene.traverse(o=>{ if(!o.isMesh) return; const g=o.geometry.clone(); dequant(g); g.applyMatrix4(o.matrixWorld); if(!g.attributes.normal) g.computeVertexNormals(); g.computeBoundingBox(); g.computeBoundingSphere(); g.userData.shared=true; geos.push(g); });
     if(!geos.length){ OFF_STATE[file]="failed"; return; }
@@ -1337,7 +1365,7 @@ function requestModel(file){
     PRODUCTS.forEach(q=>{ if(mfOf(q)===file&&q.est&&!q.sim){ q.w=Math.round(sz.x*100); q.d=Math.round(sz.z*100); q.h=Math.round(sz.y*100); delete q.est; } }); // real size from the model
     if(swapper) swapper.items.forEach((w,i)=>{ if(w&&mfOf(swapper.list[i])===file){ swapper.group.remove(w); swapper.items[i]=null; } });
     clearTimeout(offTimer); offTimer=setTimeout(()=>{ if(lastState) rebuild(); },120);
-  },undefined,()=>{ OFF_STATE[file]="failed"; });
+  },()=>{ OFF_STATE[file]="failed"; });
 }
 function officialMat(key,pr){
   if(key==="cabinet") return FURN_MAT[pr.finish]||FURN_MAT.gloss||BASIN_MAT.white;
@@ -1718,7 +1746,8 @@ function wallUnder(e,y){ // nearest wall and position along it (cm) under the po
   aimRay(e); const pl=new THREE.Plane(new THREE.Vector3(0,1,0),-y);
   if(!ray.ray.intersectPlane(pl,tmpV)) return null;
   const s=lastState, x=clamp((tmpV.x+dims.L/2)*100,0,s.L), z=clamp((tmpV.z+dims.W/2)*100,0,s.W);
-  const dist={north:z,south:s.W-z,west:x,east:s.L-x}, wall=Object.keys(dist).sort((a,b)=>dist[a]-dist[b])[0];
+  const dist={north:z,south:s.W-z,west:x,east:s.L-x}, solid=Object.keys(dist).filter(k=>!fadedWalls.has(k)); // Rob: a see-through wall (the one nearest the camera) is never a place to put things
+  const wall=(solid.length?solid:Object.keys(dist)).sort((a,b)=>dist[a]-dist[b])[0];
   const along={north:x,south:s.L-x,west:s.W-z,east:z}[wall];
   return {wall,along,dist,x,z};
 }
@@ -1846,9 +1875,28 @@ new ResizeObserver(resize).observe(viewer);
 
 // Keep the camera where it is when only products, tiles or options change; reset it only when the room's shape or door changes.
 let lastShape="";
+// Undo / redo (Rob, 29 Nov): every change ends in rebuild(), so the whole plan (left panel, items moved by hand, door swing) is noted
+// shortly after each rebuild. A drag that pushes several items aside is one step. Ctrl/⌘+Z goes back, Ctrl/⌘+Shift+Z or Ctrl+Y forward.
+const UNDO=[], REDO=[]; let undoT=0, undoBusy=false;
+function planSnap(){ const v={}; document.querySelectorAll("aside.panel input, aside.panel select").forEach((el,i)=>{ if(el.type==="file"||el.type==="search"||el.id==="revDrag") return;
+    const k=el.id||(el.dataset.cat?el.dataset.cat+":"+el.value:"#"+i); v[k]=(el.type==="checkbox"||el.type==="radio")?el.checked:el.value; });
+  return JSON.stringify({v,m:MANUAL,sw:doorSwing}); }
+function planLoad(js){ const o=JSON.parse(js); undoBusy=true;
+  document.querySelectorAll("aside.panel input, aside.panel select").forEach((el,i)=>{ const k=el.id||(el.dataset.cat?el.dataset.cat+":"+el.value:"#"+i); if(!(k in o.v)) return;
+    if(el.type==="checkbox"||el.type==="radio") el.checked=o.v[k]; else el.value=o.v[k]; });
+  MANUAL=JSON.parse(JSON.stringify(o.m)); setSwing(o.sw); if(typeof syncWin==="function"&&$("winFields")) syncWin();
+  if(typeof swapper!=="undefined"&&swapper&&typeof closeSwapper==="function") closeSwapper();
+  rebuild(); undoBusy=false; undoButtons(); }
+function noteStep(){ if(undoBusy) return; clearTimeout(undoT); undoT=setTimeout(()=>{ const s=planSnap(); if(UNDO[UNDO.length-1]===s) return; UNDO.push(s); if(UNDO.length>100) UNDO.shift(); REDO.length=0; undoButtons(); },400); }
+function undoButtons(){ if($("undoBtn")){ $("undoBtn").disabled=UNDO.length<2; $("redoBtn").disabled=!REDO.length; } }
+function undo(){ clearTimeout(undoT); if(UNDO.length<2) return; REDO.push(UNDO.pop()); planLoad(UNDO[UNDO.length-1]); }
+function redo(){ if(!REDO.length) return; const s=REDO.pop(); UNDO.push(s); planLoad(s); }
+window.addEventListener("keydown",e=>{ if(!(e.ctrlKey||e.metaKey)||e.altKey) return; if(e.target.closest&&e.target.closest("input[type=text],input[type=search],input[type=number],textarea")) return; // typing in a box keeps the box's own undo
+  const k=e.key.toLowerCase(); if(k==="z"&&!e.shiftKey){ e.preventDefault(); undo(); } else if((k==="z"&&e.shiftKey)||k==="y"){ e.preventDefault(); redo(); } });
+$("undoBtn").addEventListener("click",undo); $("redoBtn").addEventListener("click",redo);
 function rebuild(){
   const st=readState(), shape=JSON.stringify([st.L,st.W,st.H]);
-  build(st);
+  build(st); noteStep();
   if(shape!==lastShape){ lastShape=shape; setView(view); }
   else { ceiling.visible=view==="walk"; labels.forEach(l=>l.visible=view!=="walk"); }
 }
