@@ -1316,13 +1316,13 @@ function bathTapModel(g0,bt,o){ let g=g0; // o: x,y (rim height),z (wall side), 
 }
 // ---------- official manufacturer models (Laufen, Geberit): loaded on demand on the public page, the generic look until then ----------
 const OFFICIAL={}, OFF_STATE={}, OFF_KEYS=new Set(["tub","vanity","wc","cabinet","mirror","bidet","urinal"]);
-// In the Claude artifact the model files can't come from the public site, so the build packs them into a few files published with the page (packs/model-packN.bin).
+// In the Claude artifact the model files can't come from the public site, so the build packs them into a few files published with the page (packs/model-packN.txt).
 const PACKS=/*PACKS*/null, PACK_BUF={};
 const MODELS_REACHABLE=!!window.__forceModels||!!PACKS||(!(window.claude&&window.claude.use)&&location.protocol!=="file:");
 function loadModelFile(file,ok,fail){
   if(!PACKS){ offLoader.load("models/catalogue/"+file+".glb",ok,undefined,fail); return; }
   const e=PACKS.files[file]; if(!e){ fail(); return; }
-  const n=e[0]; PACK_BUF[n]=PACK_BUF[n]||fetch("packs/model-pack"+n+".bin").then(r=>{ if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+  const n=e[0]; PACK_BUF[n]=PACK_BUF[n]||fetch("packs/model-pack"+n+".txt").then(r=>{ if(!r.ok) throw new Error(r.status); return r.text(); }).then(t=>{ const b=atob(t.trim()), u=new Uint8Array(b.length); for(let i=0;i<b.length;i++) u[i]=b.charCodeAt(i); return u.buffer; }); // base64 text, as artifacts serve text files
   PACK_BUF[n].then(buf=>offLoader.parse(buf.slice(e[1],e[1]+e[2]),"",ok,fail)).catch(fail);
 }
 const OFF_WRONG={}; // files checked by eye that show a different product (a cabinet for a toilet, a dispenser for a mirror): keep the drawn look
