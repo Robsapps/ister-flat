@@ -2496,9 +2496,11 @@ const XR=(()=>{
     rig.rotation.set(0,t,0); v1.copy(a).applyAxisAngle(UP,t);
     rig.position.set(w.o[0]-dims.L/2-v1.x,-a.y,w.o[1]-dims.W/2-v1.z); rig.updateMatrixWorld(true); }
   const tm=new THREE.Matrix4(), tq=new THREE.Quaternion(), tax=new THREE.Vector3();
-  function setTilt(){ // tip the view about the head, around the head's own left-right line, so up/down stays up/down whichever way you face
-    const p=S&&S.mode==="vr"?S.pitch||0:0; if(!p){ tilt.matrix.identity(); return; }
-    const m=S.headM.elements, h=S.headL; tax.set(m[0],0,m[2]); if(tax.lengthSq()<1e-6) tax.set(1,0,0); tax.normalize(); tq.setFromAxisAngle(tax,p);
+  function setTilt(){ // tip the view about the head, around the head's left-right line as it was when the tilt began
+    const p=S&&S.mode==="vr"?S.pitch||0:0; if(!p){ tilt.matrix.identity(); S&&(S.tiltAt=null); return; }
+    if(!S.tiltAt){ const m=S.headM.elements; S.tiltAx=new THREE.Vector3(m[0],0,m[2]); if(S.tiltAx.lengthSq()<1e-6) S.tiltAx.set(1,0,0); S.tiltAx.normalize(); S.tiltAt=S.headL.clone(); }
+    // pivot and axis stay fixed while tilted: following the moving head made the room sway like a boat when Rob moved his head (23 Dec)
+    const h=S.tiltAt; tq.setFromAxisAngle(S.tiltAx,p);
     tilt.matrix.makeTranslation(h.x,h.y,h.z).multiply(tm.makeRotationFromQuaternion(tq)).multiply(tm.makeTranslation(-h.x,-h.y,-h.z)); }
   function turnRig(t,cx,cz){ // turn about a point given in scene coordinates
     v1.set(rig.position.x-cx,0,rig.position.z-cz).applyAxisAngle(UP,t); rig.position.x=cx+v1.x; rig.position.z=cz+v1.z; rig.rotation.y+=t; }
@@ -2551,8 +2553,11 @@ const XR=(()=>{
         const h=S.headW, k=0.2, nx=clamp(h.x+v1.x,-dims.L/2+k,dims.L/2-k), nz=clamp(h.z+v1.z,-dims.W/2+k,dims.W/2-k); rig.position.x+=nx-h.x; rig.position.z+=nz-h.z; h.x=nx; h.z=nz; }
       if(!left){ // right stick: smooth turning left/right and looking up/down; a light push turns slowly, a full push about 90 degrees a second
         const ease=v=>Math.sign(v)*Math.pow((Math.abs(v)-0.18)/0.82,1.6);
-        if(sx) turnRig(-ease(sx)*TURN_RATE*dt,S.headW.x,S.headW.z);
-        if(sy) S.pitch=clamp((S.pitch||0)-ease(sy)*PITCH_RATE*dt,-PITCH_MAX,PITCH_MAX); }
+        const turnOn=Math.abs(x)>=Math.abs(y)*0.7, tiltOn=Math.abs(y)>Math.abs(x)*2; // a mostly sideways push only turns, a mostly up/down push only tilts: turning must not tip the view by accident
+        const want=turnOn&&sx?-ease(sx)*TURN_RATE:0; S.turnV=(S.turnV||0)+(want-(S.turnV||0))*Math.min(1,dt/0.08); // speed eases in and out over a tenth of a second, no jerk on start or stop
+        if(Math.abs(S.turnV)>1e-3) turnRig(S.turnV*dt,S.headW.x,S.headW.z); else S.turnV=0;
+        if(tiltOn&&sy) S.pitch=clamp((S.pitch||0)-ease(sy)*PITCH_RATE*dt,-PITCH_MAX,PITCH_MAX);
+        else if(Math.abs(S.pitch||0)<0.035) S.pitch=0; }
     } else if(S.placed){
       if(left&&(sx||sy)){ const sp=0.5*dt; slideRoom((v1.x*sx-v2.x*sy)*sp,(v1.z*sx-v2.z*sy)*sp); }
       if(!left&&sx) turnRig(sx*0.6*dt,0,0);
