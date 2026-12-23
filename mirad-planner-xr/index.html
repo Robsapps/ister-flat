@@ -596,7 +596,7 @@ window.addEventListener("wheel",e=>{
   if(e.target!==renderer.domElement||typeof swapper!=="undefined"&&swapper||!orbit.enabled||typeof view!=="undefined"&&view!=="orbit") return;
   e.preventDefault(); e.stopImmediatePropagation();
   const r=renderer.domElement.getBoundingClientRect(), v=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1), rc=new THREE.Raycaster(); rc.setFromCamera(v,camera);
-  const hit=rc.intersectObjects(scene.children,true).find(h=>h.object.visible&&!(h.object.material&&h.object.material.opacity<0.5)&&h.distance>0.02);
+  const hit=rc.intersectObjects(scene.children,true).find(h=>h.object.visible&&!h.object.userData.noPick&&!(h.object.material&&h.object.material.opacity<0.5)&&h.distance>0.02); // the park is scenery: zooming never heads for the sky or a far tree
   const dist=camera.position.distanceTo(orbit.target), amt=Math.max(-0.15,Math.min(0.15,(e.ctrlKey?e.deltaY*3:e.deltaY)/700)); // gentle steps, like before
   if(amt<0){ // in: camera and turning point both move a step towards the point under the pointer
     const P=hit?hit.point:camera.position.clone().add(rc.ray.direction.clone().multiplyScalar(dist)), gap=camera.position.distanceTo(P);
@@ -1029,13 +1029,14 @@ function skyTex(){ if(SKY_TEX) return SKY_TEX; const c=document.createElement("c
   for(let i=0;i<40;i++){ x.fillStyle=`rgba(${70+Math.random()*30|0},${100+Math.random()*30|0},${60+Math.random()*20|0},0.8)`; const tx=Math.random()*256, r=8+Math.random()*16; x.beginPath(); x.arc(tx,160-r*0.3,r,0,Math.PI*2); x.fill(); }
   SKY_TEX=new THREE.CanvasTexture(c); SKY_TEX.encoding=THREE.sRGBEncoding; return SKY_TEX; }
 // ---------- the park outside (Rob, 23 Dec): grass, trees, bushes, flowers and birds all round the bathroom, seen through the window and the door ----------
-// Built once and reused by every rebuild (everything in it is marked shared, so disposeGroup leaves it alone). Shown in walk mode and VR only.
+// Built once and reused by every rebuild (everything in it is marked shared, so disposeGroup leaves it alone). Shown in every view and in VR (Rob, 23 Dec: "a park everywhere"),
+// except AR; the trees close to the room show only in walk mode and VR, so they never stand between the 3D camera and the room.
 let PARK=null;
 function parkRand(seed){ let t=seed>>>0; return ()=>{ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
 function parkTex(w,h,draw,rep){ const c=document.createElement("canvas"); c.width=w; c.height=h; draw(c.getContext("2d"),w,h);
   const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; if(rep){ t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(rep,rep); t.anisotropy=4; } return t; }
 function buildPark(){
-  const rnd=parkRand(2312), P=new THREE.Group(); P.userData.walkOnly=true; P.name="park";
+  const rnd=parkRand(2312), P=new THREE.Group(); P.name="park"; const NEAR=new THREE.Group(); NEAR.userData.walkOnly=true; NEAR.visible=view==="walk"; P.add(NEAR);
   const lin=h=>new THREE.Color(h).convertSRGBToLinear();
   // sky dome: blue overhead, pale at the horizon
   const sky=new THREE.Mesh(new THREE.SphereGeometry(80,32,16,0,Math.PI*2,0,Math.PI/2+0.08),new THREE.MeshBasicMaterial({side:THREE.BackSide,depthWrite:false,fog:false,
@@ -1066,15 +1067,16 @@ function buildPark(){
       if(avoidPath&&Math.abs(d-9.9)<1.6) continue; if(!free(x,z,size)) continue; spots.push({x,z,r:size}); out.push({x,z}); i++; } return out; };
   const leafy=tryPlace(46,6.5,48,1.6,true), firs=tryPlace(16,12,50,1.2,true), bushes=tryPlace(60,4.2,30,0.6,true);
   const m4=new THREE.Matrix4(), q=new THREE.Quaternion(), sc=new THREE.Vector3(), ps=new THREE.Vector3(), up=new THREE.Vector3(0,1,0);
-  const inst=(geo,mat,list,fn)=>{ const im=new THREE.InstancedMesh(geo,mat,list.length); list.forEach((it,i)=>{ const o=fn(it,i); q.setFromAxisAngle(up,o.rot||0); ps.set(o.x,o.y,o.z); sc.set(o.sx,o.sy,o.sz); m4.compose(ps,q,sc); im.setMatrixAt(i,m4); if(o.c) im.setColorAt(i,o.c); });
-    im.instanceMatrix.needsUpdate=true; if(im.instanceColor) im.instanceColor.needsUpdate=true; im.castShadow=false; im.receiveShadow=false; P.add(im); return im; };
+  const inst=(geo,mat,list,fn,parent)=>{ const im=new THREE.InstancedMesh(geo,mat,list.length); list.forEach((it,i)=>{ const o=fn(it,i); q.setFromAxisAngle(up,o.rot||0); ps.set(o.x,o.y,o.z); sc.set(o.sx,o.sy,o.sz); m4.compose(ps,q,sc); im.setMatrixAt(i,m4); if(o.c) im.setColorAt(i,o.c); });
+    im.instanceMatrix.needsUpdate=true; if(im.instanceColor) im.instanceColor.needsUpdate=true; im.castShadow=false; im.receiveShadow=false; (parent||P).add(im); return im; };
   const bark=new THREE.MeshStandardMaterial({color:0x6b4f3a,roughness:1}), foliage=new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.95,flatShading:true});
   const greens=["#356b1f","#41782a","#2c5c1e","#4f8a2c","#3b6a1c","#5c8a26"];
   const leafyT=leafy.map(t=>({...t,h:2.6+rnd()*2.4,r:1.3+rnd()*1.1}));
-  inst(new THREE.CylinderGeometry(0.11,0.17,1,7),bark,leafyT,t=>({x:t.x,y:t.h/2-0.05,z:t.z,sx:1+t.r*0.15,sy:t.h,sz:1+t.r*0.15}));
+  const far=t=>Math.hypot(t.x,t.z)>=12;
+  [false,true].forEach(F=>{ const L=leafyT.filter(t=>far(t)===F); if(L.length) inst(new THREE.CylinderGeometry(0.11,0.17,1,7),bark,L,t=>({x:t.x,y:t.h/2-0.05,z:t.z,sx:1+t.r*0.15,sy:t.h,sz:1+t.r*0.15}),F?P:NEAR); });
   const blobs=[]; leafyT.forEach(t=>{ const g=greens[(rnd()*greens.length)|0]; for(let b=0;b<4;b++){ const a=rnd()*Math.PI*2, o=b?t.r*0.45:0;
-      blobs.push({x:t.x+Math.cos(a)*o,y:t.h+t.r*0.35+(b?-t.r*0.2+rnd()*t.r*0.4:t.r*0.15),z:t.z+Math.sin(a)*o,s:t.r*(b?0.7+rnd()*0.2:0.95),c:lin(g).multiplyScalar(0.85+rnd()*0.3),rot:rnd()*6}); } });
-  inst(new THREE.IcosahedronGeometry(1,1),foliage,blobs,b=>({x:b.x,y:b.y,z:b.z,sx:b.s,sy:b.s*0.85,sz:b.s,c:b.c,rot:b.rot}));
+      blobs.push({far:far(t),x:t.x+Math.cos(a)*o,y:t.h+t.r*0.35+(b?-t.r*0.2+rnd()*t.r*0.4:t.r*0.15),z:t.z+Math.sin(a)*o,s:t.r*(b?0.7+rnd()*0.2:0.95),c:lin(g).multiplyScalar(0.85+rnd()*0.3),rot:rnd()*6}); } });
+  [false,true].forEach(F=>{ const L=blobs.filter(b=>b.far===F); if(L.length) inst(new THREE.IcosahedronGeometry(1,1),foliage,L,b=>({x:b.x,y:b.y,z:b.z,sx:b.s,sy:b.s*0.85,sz:b.s,c:b.c,rot:b.rot}),F?P:NEAR); });
   const firT=firs.map(t=>({...t,h:5+rnd()*4}));
   inst(new THREE.CylinderGeometry(0.1,0.14,1,6),bark,firT,t=>({x:t.x,y:0.6,z:t.z,sx:1,sy:1.3,sz:1}));
   const cones=[]; firT.forEach(t=>{ for(let k=0;k<3;k++) cones.push({x:t.x,z:t.z,y:1.1+k*t.h*0.24+t.h*0.17,s:(1.5-k*0.38)*(t.h/7),hh:t.h*0.36,c:lin("#1f4a26").multiplyScalar(0.85+rnd()*0.3)}); });
@@ -1104,9 +1106,9 @@ function buildPark(){
       for(let i=0;i<N;i++){ const F=flocks[i%3], o=off[i], a=F.a0+t*F.sp+o.dx*0.03, r=F.r+o.dz+Math.sin(t*0.3+o.w)*1.5;
         ps.set(Math.cos(a)*r,F.h+o.dy+Math.sin(t*0.7+o.w)*0.4,Math.sin(a)*r); e.set(0,-a+(F.sp>0?Math.PI:0),Math.sin(t*0.5+o.w)*0.15); q.setFromEuler(e); sc.setScalar(1.3); m4.compose(ps,q,sc); birds.setMatrixAt(i,m4); }
       birds.instanceMatrix.needsUpdate=true;
-      if(view==="walk"&&!renderer.xr.isPresenting) redraw=Math.max(redraw,2); }; // keep the birds moving in walk mode
+      if(view!=="top"&&!renderer.xr.isPresenting) redraw=Math.max(redraw,2); }; // keep the birds moving (walk and 3D views)
     P.add(birds); }
-  P.traverse(o=>{ if(o.geometry) o.geometry.userData.shared=true; if(o.material) o.material.userData.shared=true; });
+  P.traverse(o=>{ o.userData.noPick=true; if(o.geometry) o.geometry.userData.shared=true; if(o.material) o.material.userData.shared=true; });
   return P;
 }
 function roundRect(w,h,r){ const sh=new THREE.Shape(), x=-w/2, y=-h/2; sh.moveTo(x+r,y); sh.lineTo(x+w-r,y); sh.quadraticCurveTo(x+w,y,x+w,y+r); sh.lineTo(x+w,y+h-r); sh.quadraticCurveTo(x+w,y+h,x+w-r,y+h); sh.lineTo(x+r,y+h); sh.quadraticCurveTo(x,y+h,x,y+h-r); sh.lineTo(x,y+r); sh.quadraticCurveTo(x,y,x+r,y); return sh; }
@@ -1768,8 +1770,8 @@ function build(s){
 
   // the park outside, centred on the room; plus stepping stones from the door out onto the lawn
   if(!PARK) PARK=buildPark();
-  PARK.position.set(L/2,0,W/2); PARK.visible=view==="walk"; room.add(PARK);
-  { const dw=defs[s.door.wall], mid=(s.door.offset+s.door.width/2)/100, sm=new THREE.MeshStandardMaterial({color:0x8f877c,roughness:0.95}), st=new THREE.Group(); st.userData.walkOnly=true; st.visible=view==="walk";
+  PARK.position.set(L/2,0,W/2); PARK.visible=true; room.add(PARK);
+  { const dw=defs[s.door.wall], mid=(s.door.offset+s.door.width/2)/100, sm=new THREE.MeshStandardMaterial({color:0x8f877c,roughness:0.95}), st=new THREE.Group();
     for(let i=0;i<4;i++){ const d=T+0.45+i*0.62, stone=new THREE.Mesh(new THREE.CylinderGeometry(0.27,0.29,0.03,14),sm);
       stone.scale.set(1.25,1,0.85); stone.position.set(dw.o[0]+dw.d[0]*(mid+(i%2?0.06:-0.06))+dw.n[0]*d,-0.035,dw.o[1]+dw.d[1]*(mid+(i%2?0.06:-0.06))+dw.n[1]*d);
       stone.rotation.y=Math.atan2(-dw.d[1],dw.d[0])+(i%2?0.12:-0.1); stone.receiveShadow=true; st.add(stone); }
