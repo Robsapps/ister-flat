@@ -1394,7 +1394,17 @@ function requestModel(file){
       geos.forEach(g=>{ if(oq[0]) g.rotateX(oq[0]*Math.PI/2); if(oq[1]) g.rotateY(oq[1]*Math.PI/2); if(oq[2]) g.rotateZ(oq[2]*Math.PI/2); g.computeBoundingBox(); g.computeBoundingSphere(); });
       box=new THREE.Box3(); geos.forEach(g=>box.union(g.boundingBox)); } let lowZ=-1e9; const lowY=box.min.y+(box.max.y-box.min.y)*0.2; geos.forEach(g=>{ const a=g.attributes.position; for(let v=0;v<a.count;v++) if(a.getY(v)<lowY) lowZ=Math.max(lowZ,a.getZ(v)); });
     const low=(lowZ-box.min.z)/Math.max(box.max.z-box.min.z,0.01), shell=low<0.9; // a drop-in shell narrows towards the floor; a bath with finished sides reaches the front at the bottom too
-    OFFICIAL[file]={geos,box,shell,low}; OFF_STATE[file]="ready";
+    let inBot=null; if(cats.has("tub")){ // how high the inside bottom of a bath sits above the file's lowest point: drop-in shells have it right at the floor
+      const ms=geos.map(g=>new THREE.Mesh(g,new THREE.MeshBasicMaterial({side:THREE.DoubleSide}))), rc=new THREE.Raycaster(), sb=box.getSize(new THREE.Vector3()), hs=[];
+      for(let i=0;i<5;i++) for(let j=0;j<3;j++){ rc.set(new THREE.Vector3(box.min.x+sb.x*(0.3+0.1*i),box.max.y+0.2,box.min.z+sb.z*(0.35+0.15*j)),new THREE.Vector3(0,-1,0)); const h=rc.intersectObjects(ms,false)[0]; if(h) hs.push(h.point.y-box.min.y); }
+      ms.forEach(me=>me.material.dispose()); hs.sort((x,y)=>x-y); if(hs.length) inBot=hs[hs.length>>1]; }
+    let hull=null; if(inBot!=null&&inBot<0.08){ // seen from above: the outline of a shell that will stand on feet, for the panel that goes round it
+      const pts=[]; geos.forEach(g=>{ const a=g.attributes.position, st=Math.max(1,Math.floor(a.count/4000)); for(let v=0;v<a.count;v+=st) pts.push([a.getX(v),a.getZ(v)]); });
+      pts.sort((u,w)=>u[0]-w[0]||u[1]-w[1]); const cr=(o,u,w)=>(u[0]-o[0])*(w[1]-o[1])-(u[1]-o[1])*(w[0]-o[0]), lo=[], hi=[];
+      pts.forEach(q=>{ while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],q)<=0) lo.pop(); lo.push(q); });
+      for(let i=pts.length-1;i>=0;i--){ const q=pts[i]; while(hi.length>1&&cr(hi[hi.length-2],hi[hi.length-1],q)<=0) hi.pop(); hi.push(q); }
+      hull=lo.slice(0,-1).concat(hi.slice(0,-1)); }
+    OFFICIAL[file]={geos,box,shell,low,inBot,hull}; OFF_STATE[file]="ready";
     const sz=box.getSize(new THREE.Vector3());
     PRODUCTS.forEach(q=>{ if(mfOf(q)===file&&q.est&&!q.sim){ q.w=Math.round(sz.x*100); q.d=Math.round(sz.z*100); q.h=Math.round(sz.y*100); delete q.est; } }); // real size from the model
     if(swapper) swapper.items.forEach((w,i)=>{ if(w&&mfOf(swapper.list[i])===file){ swapper.group.remove(w); swapper.items[i]=null; } });
@@ -1429,10 +1439,17 @@ function officialFixture(g,p,pr,m,w,d){
   else if(p.key==="vanity") y=pr.kind==="bowl"&&hm<0.3?0.8:(pr.kind==="column"||hm>0.7)?0:Math.max(0,0.86-hm);
   else if(p.key==="mirror") y=1.55-hm/2;
   else if(p.key==="cabinet") y=cabMount(pr,hm);
+  else if(p.key==="tub"&&m.inBot!=null&&m.inBot*ky<0.08) y=Math.max(0.1-m.inBot*ky,0.56-hm); // Rob, 23 Dec: a drop-in shell's bottom sat on the floor and the floor tiles showed through it. Stand it on its feet like a real install: rim at 56 cm (as the drawn baths), inside bottom at least 10 cm up; the front panel hides the gap
   const G=new THREE.Group(); G.position.set(w/2-(m.box.min.x+m.box.max.x)/2*kx,y-m.box.min.y*ky,-m.box.min.z*kz); G.scale.set(kx,ky,kz); g.add(G);
   const mat=officialMat(p.key,pr); m.geos.forEach(geo=>{ const me=new THREE.Mesh(geo,mat); me.castShadow=me.receiveShadow=true; G.add(me); });
   const top=y+hm, dm=sz.z*kz, cx=w/2;
-  if(p.key==="tub"&&pr.kind!=="freestanding"&&m.shell) box(g,MAT.white,sz.x*kx-0.04,top-0.03,0.02,cx,(top-0.03)/2,dm-0.025); // drop-in bath shells get their front panel; baths with finished sides need none
+  if(p.key==="tub"&&y>0&&m.hull&&m.hull.length>2){ // a shell on feet: a bath panel all round, following its outline 1.5 cm in from the rim, floor to just under the rim
+    const ox=G.position.x, oz=G.position.z, P=m.hull.map(([x,z])=>[ox+x*kx,oz+z*kz]), mx=P.reduce((a,q)=>a+q[0],0)/P.length, mz=P.reduce((a,q)=>a+q[1],0)/P.length;
+    const sh=new THREE.Shape(P.map(([x,z])=>{ const dx=x-mx, dz=z-mz, l=Math.hypot(dx,dz)||1, k=Math.max(0,l-0.015)/l; return new THREE.Vector2(mx+dx*k,-(mz+dz*k)); }));
+    const geo=new THREE.ExtrudeGeometry(sh,{depth:Math.max(0.05,top-0.03),bevelEnabled:false,curveSegments:1}); geo.rotateX(-Math.PI/2);
+    geo.groups=geo.groups.filter(q=>q.materialIndex===1); // sides only: a top cap would cover the inside of the bath
+    const me=new THREE.Mesh(geo,[MAT.white,MAT.white]); me.castShadow=me.receiveShadow=true; g.add(me); }
+  else if(p.key==="tub"&&pr.kind!=="freestanding"&&m.shell) box(g,MAT.white,sz.x*kx-0.04,top-0.03,0.02,cx,(top-0.03)/2,dm-0.025); // drop-in bath shells get their front panel; baths with finished sides need none
   if(p.key==="wc") wcParts(g,cx,sz.x*kx/2,y>0?top:Math.min(top,0.42),dm,hm>0.6);
   if(p.key==="bidet"){ const tz=Math.min(0.1,dm*0.3); let ty=top; // stand the tap on the bidet's real deck: the file's box can reach higher than the rim
     g.updateMatrixWorld(true); const hit=new THREE.Raycaster(new THREE.Vector3(cx,top+0.3,tz),new THREE.Vector3(0,-1,0)).intersectObjects(G.children,false)[0]; if(hit) ty=hit.point.y;
