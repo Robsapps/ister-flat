@@ -2664,7 +2664,7 @@ const XR=(()=>{
         const want=turnOn&&sx?-ease(sx)*TURN_RATE:0; S.turnV=(S.turnV||0)+(want-(S.turnV||0))*Math.min(1,dt/0.08); // speed eases in and out over a tenth of a second, no jerk on start or stop
         if(Math.abs(S.turnV)>1e-3) turnRig(S.turnV*dt,S.headW.x,S.headW.z); else S.turnV=0;
         if(tiltOn&&sy) S.pitch=clamp((S.pitch||0)-ease(sy)*PITCH_RATE*dt,-PITCH_MAX,PITCH_MAX);
-        else if(Math.abs(S.pitch||0)<0.035) S.pitch=0; }
+        else if(S.pitch){ S.pitch*=Math.exp(-dt/0.2); if(Math.abs(S.pitch)<0.005) S.pitch=0; } } // let go of the stick and the view levels itself again within about half a second: a tilt left in place became a sloping floor once you turned (Rob, 23 Dec)
     } else if(S.placed){
       if(left&&(sx||sy)){ const sp=0.5*dt; slideRoom((v1.x*sx-v2.x*sy)*sp,(v1.z*sx-v2.z*sy)*sp); }
       if(!left&&sx) turnRig(sx*0.6*dt,0,0);
