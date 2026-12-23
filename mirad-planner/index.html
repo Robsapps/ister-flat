@@ -114,6 +114,14 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .views{position:absolute;top:12px;left:12px;display:flex;background:var(--overlay);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px;backdrop-filter:blur(6px)}
 .views button{font:inherit;font-weight:500;font-size:13px;border:0;background:transparent;color:var(--fg);padding:7px 12px;border-radius:6px;cursor:pointer}
 .views button[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg)}
+.undos{position:absolute;top:12px;left:212px;display:flex;background:var(--overlay);border:1px solid var(--line);border-radius:8px;padding:3px;gap:2px;backdrop-filter:blur(6px)}
+.undos button{font:inherit;font-weight:600;font-size:13px;border:0;background:transparent;color:var(--fg);padding:7px 12px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.undos button span{font-size:16px;line-height:0}
+.undos button:disabled{opacity:.35;cursor:default}
+.undotoast{position:absolute;left:50%;bottom:58px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:#1f2a2e;color:#fff;border-radius:10px;padding:8px 8px 8px 14px;font-size:13.5px;box-shadow:0 8px 28px rgba(0,0,0,.25);z-index:7;max-width:calc(100% - 24px)}
+.undotoast[hidden]{display:none}
+.undotoast button{font:inherit;font-weight:700;font-size:13.5px;border:0;border-radius:7px;padding:7px 14px;background:var(--accent);color:var(--accent-fg);cursor:pointer}
+.undotoast button.x{background:transparent;color:#fff;opacity:.7;padding:7px 8px;font-size:17px;line-height:1}
 .photo{position:absolute;top:12px;right:12px;font:inherit;font-weight:500;font-size:13px;border:1px solid var(--line);background:var(--overlay);color:var(--fg);border-radius:8px;padding:9px 12px;cursor:pointer;backdrop-filter:blur(6px)}
 .photo:hover{border-color:var(--accent)}
 .photo:disabled{opacity:.6;cursor:progress}
@@ -146,6 +154,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .wcard p{margin:0;color:var(--muted);font-size:13.5px}
 .wcard .chips{display:flex;flex-wrap:wrap;gap:6px}
 .wbtn.big{font-size:16px;padding:16px 18px;margin:6px 0 4px}
+.wcont{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 12px}.wcont .sub{font-size:12.5px}
 .wcard p.sub{margin-top:6px;font-size:12.5px;font-weight:500;color:var(--muted)}
 .wbtn{font:inherit;font-weight:600;border:0;border-radius:10px;padding:11px 16px;background:var(--accent);color:var(--accent-fg);cursor:pointer}
 .wbtn.ghost{background:transparent;color:var(--fg);border:1px solid var(--line);font-weight:500}
@@ -170,6 +179,7 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
   <div class="wbox">
     <h1 id="wTitle">Plan your new bathroom</h1>
     <p>Start with an empty room and design it yourself, or give us what you have and we'll build the room for you.</p>
+    <div class="wcont"><button type="button" class="wbtn big" id="wContinue" hidden>Continue my last bathroom</button><span class="sub" id="wContinueNote" hidden></span></div>
     <div class="wgrid">
       <section class="wcard">
         <h2>Design from scratch</h2>
@@ -300,9 +310,12 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
       <button type="button" data-view="top" aria-pressed="false">Plan</button>
       <button type="button" data-view="orbit" aria-pressed="true">3D</button>
       <button type="button" data-view="walk" aria-pressed="false">Walk</button>
-      <button type="button" id="undoBtn" title="Undo (Ctrl+Z / ⌘Z)" aria-label="Undo" disabled>↶</button>
-      <button type="button" id="redoBtn" title="Redo (Ctrl+Shift+Z / ⌘⇧Z)" aria-label="Redo" disabled>↷</button>
     </div>
+    <div class="undos" role="group" aria-label="Step back or forward">
+      <button type="button" id="undoBtn" title="Step back (Ctrl+Z / ⌘Z)" disabled><span aria-hidden="true">↶</span> Undo</button>
+      <button type="button" id="redoBtn" title="Step forward again (Ctrl+Shift+Z / ⌘⇧Z)" disabled><span aria-hidden="true">↷</span> Redo</button>
+    </div>
+    <div class="undotoast" id="undoToast" hidden role="status" aria-live="polite"><span id="undoToastMsg"></span><button type="button" id="undoToastBtn">Undo</button><button type="button" class="x" id="undoToastX" aria-label="Close">×</button></div>
     <div class="photos"><button type="button" class="photo" id="photoBtn">Save photo</button><button type="button" class="photo hd" id="hdBtn" title="Five high-resolution pictures from several angles, in one zip file">HD photos</button></div>
     <div class="hint" id="hint"></div>
     <div class="swapbar" id="swapbar" hidden role="group" aria-label="Other models"><button type="button" id="swapPrev" aria-label="Previous model">▲</button><div class="nm" id="swapName" aria-live="polite"></div><button type="button" id="swapNext" aria-label="Next model">▼</button><button type="button" class="done" id="swapDone">Done</button></div>
@@ -2098,32 +2111,49 @@ function tick(){
   requestAnimationFrame(tick);
 }
 
-function resize(){ const w=viewer.clientWidth,h=viewer.clientHeight; if(!w||!h)return; invalidate(false); renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+function resize(){ const vb=document.querySelector(".views"); if(vb&&$("undoBtn")) $("undoBtn").parentNode.style.left=(vb.offsetLeft+vb.offsetWidth+8)+"px"; // Undo / Redo sit just right of Plan · 3D · Walk
+  const w=viewer.clientWidth,h=viewer.clientHeight; if(!w||!h)return; invalidate(false); renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
 new ResizeObserver(resize).observe(viewer);
 
 // Keep the camera where it is when only products, tiles or options change; reset it only when the room's shape or door changes.
 let lastShape="";
-// Undo / redo (Rob, 29 Nov): every change ends in rebuild(), so the whole plan (left panel, items moved by hand, door swing) is noted
-// shortly after each rebuild. A drag that pushes several items aside is one step. Ctrl/⌘+Z goes back, Ctrl/⌘+Shift+Z or Ctrl+Y forward.
-const UNDO=[], REDO=[]; let undoT=0, undoBusy=false;
+// Undo / redo (Rob, 29 Nov; made sturdier 23 Dec): every change ends in rebuild(), so the whole plan (left panel, items moved by hand,
+// door swing) is noted shortly after each rebuild. A drag that pushes several items aside is one step. Ctrl/⌘+Z goes back,
+// Ctrl/⌘+Shift+Z or Ctrl+Y forward; the Undo / Redo buttons next to Plan · 3D · Walk do the same, and in VR the left / right grip.
+// The room as it was when the page opened is the first step, so even the first change can be taken back.
+// A big change (an example room, an empty room, everything arranged again, several items gone at once, a linked device taking over)
+// shows a bar with an Undo button. The plan and its last 10 steps are also kept on this device, so a reload or a closed tab loses nothing.
+const UNDO=[], REDO=[], SAVE_KEY="mirad-plan-v1"; let undoT=0, undoBusy=false, undoMsg="", toastT=0;
 function planSnap(){ const v={}; document.querySelectorAll("aside.panel input, aside.panel select").forEach((el,i)=>{ if(el.type==="file"||el.type==="search"||el.id==="revDrag") return;
     const k=el.id||(el.dataset.cat?el.dataset.cat+":"+el.value:"#"+i); v[k]=(el.type==="checkbox"||el.type==="radio")?el.checked:el.value; });
-  return JSON.stringify({v,m:MANUAL,sw:doorSwing}); }
-function planLoad(js){ const o=JSON.parse(js); undoBusy=true;
+  return JSON.stringify({v,m:MANUAL,sw:doorSwing,n:lastPlaced.filter(p=>p.prod).length}); }
+function planLoad(js){ const o=JSON.parse(js); undoBusy=true; clearTimeout(undoT);
   document.querySelectorAll("aside.panel input, aside.panel select").forEach((el,i)=>{ const k=el.id||(el.dataset.cat?el.dataset.cat+":"+el.value:"#"+i); if(!(k in o.v)) return;
     if(el.type==="checkbox"||el.type==="radio") el.checked=o.v[k]; else el.value=o.v[k]; });
-  MANUAL=JSON.parse(JSON.stringify(o.m)); setSwing(o.sw); if(typeof syncWin==="function"&&$("winFields")) syncWin();
+  MANUAL=JSON.parse(JSON.stringify(o.m||{})); setSwing(o.sw==="in"?"in":"out"); if(typeof syncWin==="function"&&$("winFields")) syncWin();
   if(typeof swapper!=="undefined"&&swapper&&typeof closeSwapper==="function") closeSwapper();
   const cam={p:camera.position.clone(),q:camera.quaternion.clone(),t:orbit.target.clone(),v:view}; // Rob: undo/redo change the plan, never where you stand
   rebuild(); if(view===cam.v){ camera.position.copy(cam.p); camera.quaternion.copy(cam.q); orbit.target.copy(cam.t); if(view!=="walk") orbit.update(); }
-  undoBusy=false; undoButtons(); }
-function noteStep(){ if(undoBusy) return; clearTimeout(undoT); undoT=setTimeout(()=>{ const s=planSnap(); if(UNDO[UNDO.length-1]===s) return; UNDO.push(s); if(UNDO.length>100) UNDO.shift(); REDO.length=0; undoButtons(); },400); }
+  undoBusy=false; undoButtons(); savePlan(); invalidate(); }
+function savePlan(){ if(!UNDO.length) return; try{ localStorage.setItem(SAVE_KEY,JSON.stringify({t:Date.now(),cur:UNDO[UNDO.length-1],undo:UNDO.slice(-11),redo:REDO.slice(-10)})); }catch(e){} }
+function savedPlan(){ try{ const o=JSON.parse(localStorage.getItem(SAVE_KEY)||"null"); if(o&&o.cur&&Array.isArray(o.undo)&&o.undo.length) return o; }catch(e){} return null; }
+function bigStep(msg){ undoMsg=msg; } // the next noted step shows this message with an Undo button
+function showToast(msg){ $("undoToastMsg").textContent=msg; $("undoToast").hidden=false; clearTimeout(toastT); toastT=setTimeout(hideToast,9000); }
+function hideToast(){ clearTimeout(toastT); $("undoToast").hidden=true; }
+function commitStep(){ clearTimeout(undoT); if(undoBusy) return; const s=planSnap(), prev=UNDO[UNDO.length-1]; let msg=undoMsg; undoMsg="";
+  if(prev===s) return; UNDO.push(s); if(UNDO.length>11) UNDO.shift(); /* Rob: a few steps back is plenty (10), keeps it light */ REDO.length=0; undoButtons(); savePlan();
+  if(prev){ const a=JSON.parse(prev).n||0, b=JSON.parse(s).n||0;
+    if(!msg&&a>0&&b===0) msg="Everything was taken out of the room."; else if(!msg&&a-b>=2) msg=(a-b)+" items were taken out."; }
+  if(msg&&prev) showToast(msg); }
+function noteStep(){ if(undoBusy) return; clearTimeout(undoT); undoT=setTimeout(commitStep,undoMsg?0:400); }
 function undoButtons(){ if($("undoBtn")){ $("undoBtn").disabled=UNDO.length<2; $("redoBtn").disabled=!REDO.length; } }
-function undo(){ clearTimeout(undoT); if(UNDO.length<2) return; REDO.push(UNDO.pop()); planLoad(UNDO[UNDO.length-1]); }
-function redo(){ if(!REDO.length) return; const s=REDO.pop(); UNDO.push(s); planLoad(s); }
+function undo(){ commitStep(); if(UNDO.length<2) return false; hideToast(); REDO.push(UNDO.pop()); planLoad(UNDO[UNDO.length-1]); return true; }
+function redo(){ if(!REDO.length) return false; hideToast(); const s=REDO.pop(); UNDO.push(s); planLoad(s); return true; }
 window.addEventListener("keydown",e=>{ if(!(e.ctrlKey||e.metaKey)||e.altKey) return; if(e.target.closest&&e.target.closest("input[type=text],input[type=search],input[type=number],textarea")) return; // typing in a box keeps the box's own undo
   const k=e.key.toLowerCase(); if(k==="z"&&!e.shiftKey){ e.preventDefault(); undo(); } else if((k==="z"&&e.shiftKey)||k==="y"){ e.preventDefault(); redo(); } });
 $("undoBtn").addEventListener("click",undo); $("redoBtn").addEventListener("click",redo);
+$("undoToastBtn").addEventListener("click",undo); $("undoToastX").addEventListener("click",hideToast);
+window.addEventListener("pagehide",commitStep); document.addEventListener("visibilitychange",()=>{ if(document.hidden) commitStep(); }); // a change made just before closing is kept too
 function rebuild(){
   const st=readState(), shape=JSON.stringify([st.L,st.W,st.H]);
   build(st); noteStep();
@@ -2326,9 +2356,10 @@ if(!inClaude&&PLAN_PROXY) sampleFn={
 const showWelcome=v=>{ $("welcome").hidden=!v; };
 Object.entries({small:"Small 200 × 170",typical:"Panel flat 250 × 200",vintage:"Vintage 300 × 240",modern:"Modern 340 × 260"}).forEach(([k,t])=>{
   const b=document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=t;
-  b.addEventListener("click",()=>{ MANUAL={}; applyPreset(PRESETS[k]); rebuild(); showWelcome(false); }); $("wPresets").appendChild(b); });
-$("wScratch").addEventListener("click",()=>{ MANUAL={}; applyPreset(PRESETS.empty); rebuild(); showWelcome(false); });
+  b.addEventListener("click",()=>{ bigStep("Example room loaded."); MANUAL={}; applyPreset(PRESETS[k]); rebuild(); showWelcome(false); }); $("wPresets").appendChild(b); });
+$("wScratch").addEventListener("click",()=>{ bigStep("Started again with an empty room."); MANUAL={}; applyPreset(PRESETS.empty); rebuild(); showWelcome(false); });
 $("restart").addEventListener("click",()=>showWelcome(true));
+$("wContinue").addEventListener("click",()=>showWelcome(false));
 const kb=n=>n>1048576?(n/1048576).toFixed(1)+" MB":Math.max(1,Math.round(n/1024))+" kB";
 function kindOf(f){ if(/^image\/(jpeg|png|webp|gif)$/.test(f.type)) return "image"; if(f.type==="application/pdf"||/\.pdf$/i.test(f.name)) return "pdf"; if(/^text\//.test(f.type)||/\.(txt|md|csv)$/i.test(f.name)) return "text"; if(/^image\//.test(f.type)) return "image-other"; return "other"; }
 function wUpdate(){
@@ -2423,7 +2454,7 @@ $("wUse").addEventListener("click",()=>{
   ["basintap","underbasin","soap"].forEach(k=>{ if(picks.vanity&&base.picks[k]) picks[k]=base.picks[k]; });
   if(picks.tub) picks.bathtap=base.picks.bathtap; if(picks.shower) picks.showerset=base.picks.showerset; if(picks.wc){ picks.paper=base.picks.paper; picks.brush=base.picks.brush; }
   if(picks.vanity&&!picks.mirror) picks.mirror=base.picks.mirror;
-  MANUAL={}; applyPreset({L:r.L,W:r.W,H:r.H,door:Object.assign({swing:"out"},r.door),win:r.win,picks,wallTile:r.wallTile||"white60x120",floorTile:r.floorTile||"concrete60"});
+  bigStep("The room was built from your files."); MANUAL={}; applyPreset({L:r.L,W:r.W,H:r.H,door:Object.assign({swing:"out"},r.door),win:r.win,picks,wallTile:r.wallTile||"white60x120",floorTile:r.floorTile||"concrete60"});
   lastShape=""; rebuild(); showWelcome(false);
 });
 // ---------- HD photos: five sharp pictures from good angles inside the room, saved together as one zip ----------
@@ -2499,8 +2530,8 @@ document.querySelectorAll("[data-win]").forEach(b=>b.addEventListener("click",()
   if(want&&$("winWall").value==="none"){ $("winWall").value=lastWinWall; if(+$("winWidth").value<30) $("winWidth").value=60; }
   if(!want) $("winWall").value="none"; syncWin(); rebuild(); }));
 $("winWall").addEventListener("change",syncWin);
-document.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click",()=>{ MANUAL={}; applyPreset(PRESETS[b.dataset.preset]); rebuild(); }));
-$("resetLayout").addEventListener("click",()=>{ MANUAL={}; rebuild(); });
+document.querySelectorAll("[data-preset]").forEach(b=>b.addEventListener("click",()=>{ bigStep(b.dataset.preset==="empty"?"The room was emptied.":"Example room loaded."); MANUAL={}; applyPreset(PRESETS[b.dataset.preset]); rebuild(); }));
+$("resetLayout").addEventListener("click",()=>{ bigStep("Everything was arranged again."); MANUAL={}; rebuild(); });
 
 // ---------- AR and VR ----------
 // VR (Meta Quest and other headsets): stand inside the designed bathroom at true size, walk with the left stick, turn with the right.
@@ -2807,13 +2838,16 @@ const XR=(()=>{
     session.addEventListener("selectend",e=>{ if(!S) return; const i=e.inputSource.handedness==="left"?0:1;
       if(S.press&&S.press.i===i){ const h=S.press.h; S.press=null; openCar(h,i); return; } // a short pull: show the other models
       letGo(i); });
-    session.addEventListener("squeeze",e=>{ if(!S||S.mode!=="ar") return; (e.inputSource.handedness==="left"?act.flip:act.wall)(); });
+    session.addEventListener("squeeze",e=>{ if(!S) return;
+      if(S.mode!=="ar"){ if(carry||S.car) return; const back=e.inputSource.handedness==="left"; // VR: left grip steps back, right grip steps forward again
+        const ok=back?undo():redo(); say([ok?(back?"Stepped back":"Stepped forward again"):(back?"Nothing to step back to":"Nothing to step forward to")],1800); return; }
+      (e.inputSource.handedness==="left"?act.flip:act.wall)(); });
     try{ await renderer.xr.setSession(session); }catch(e){ try{ session.end(); }catch(_){ } finish(); note("AR / VR could not start on this device."); return; }
     try{ const layer=session.renderState.baseLayer; if(layer&&"fixedFoveation" in layer) layer.fixedFoveation=1; }catch(e){}
     if(mode==="ar"&&session.requestHitTestSource&&S.handheld){ S.wantHit=true;
       session.requestReferenceSpace("viewer").then(vs=>session.requestHitTestSource({space:vs})).then(h=>{ if(S) S.hitSrc=h; }).catch(()=>{ if(S) S.wantHit=false; }); }
     if(S.handheld) ui.classList.add("on");
-    if(mode==="ar") startPlacing(); else { applyVis(); say(["You are standing in the bathroom","Left stick: walk · right stick: turn, look up or down","Point at an item: pull the trigger for other models","Hold the trigger on an item to move it","Meta button: leave"],16000); }
+    if(mode==="ar") startPlacing(); else { applyVis(); say(["You are standing in the bathroom","Left stick: walk · right stick: turn, look up or down","Point at an item: pull the trigger for other models","Hold the trigger on an item to move it","Left grip: undo · right grip: redo","Meta button: leave"],16000); }
     renderer.setAnimationLoop(frame);
   }
   function finish(){ if(!S) return; closeCar(); const prev=S.prev; S=null;
@@ -2904,6 +2938,7 @@ const LINK=(()=>{
   const fields=()=>[...document.querySelectorAll("aside.panel input[id], aside.panel select[id]")].filter(e=>e.type!=="file"&&e.type!=="button");
   function snapshot(){ const v={}; fields().forEach(e=>{ v[e.id]=(e.type==="checkbox"||e.type==="radio")?e.checked:e.value; }); return {v,manual:MANUAL,swing:doorSwing}; }
   function apply(s){ if(!s||!s.v) return; applying=true;
+    if(!ready&&typeof bigStep==="function") bigStep("This device now shows the design from the linked device."); // Undo brings this device's own design back
     try{ fields().forEach(e=>{ if(!(e.id in s.v)) return; const val=s.v[e.id];
         if(e.type==="checkbox"||e.type==="radio"){ e.checked=!!val; return; }
         if(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===val)){ const p=byId(val); if(!p) return; const o=document.createElement("option"); o.value=val; o.textContent=p.name; e.appendChild(o); } // hidden by a search on this device
@@ -2983,7 +3018,12 @@ const LINK=(()=>{
   return {link,unlink,snapshot,apply,get status(){ return status; },get code(){ return code; },get peers(){ return conns.length; }};
 })();
 
-resize(); { const st=readState(); lastShape=JSON.stringify([st.L,st.W,st.H]); build(st); } setView("orbit"); tick();
+resize(); { const st=readState(); lastShape=JSON.stringify([st.L,st.W,st.H]); build(st); } setView("orbit");
+{ const sv=savedPlan(); // the bathroom from last time on this device comes back, with its steps; otherwise the opening room is step one
+  if(sv){ UNDO.push(...sv.undo); REDO.push(...(sv.redo||[])); planLoad(sv.cur);
+    if($("wContinue")){ $("wContinue").hidden=false; $("wContinueNote").hidden=false; $("wContinueNote").textContent="Saved on this device "+new Date(sv.t).toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+". You can always step back with Undo."; } }
+  else commitStep(); undoButtons(); }
+tick();
 })();
 </script>
 
