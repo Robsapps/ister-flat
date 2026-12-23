@@ -2481,6 +2481,7 @@ const XR=(()=>{
 
   let S=null; // the running session's state
   const v1=new THREE.Vector3(), v2=new THREE.Vector3(), q1=new THREE.Quaternion(), UP=new THREE.Vector3(0,1,0);
+  const EYE=1.70; // eye height in VR, in metres
   const TURN_RATE=Math.PI/2, PITCH_RATE=Math.PI/3, PITCH_MAX=Math.PI*55/180; // radians a second at full stick, and the furthest the view tips up or down
   const angle=(x,z)=>Math.atan2(-z,x); // heading of a floor direction; turning the rig by t adds t to it
 
@@ -2685,7 +2686,7 @@ const XR=(()=>{
       S.head=true; S.headM.compose(v1.set(p.x,p.y,p.z),q1.set(o.x,o.y,o.z,o.w),v2.set(1,1,1)); S.headL.set(p.x,p.y,p.z);
       if(S.needStart){ S.needStart=false; // VR: stand just inside the door, looking into the room
         const t=angle(Math.sin(yawPitch.yaw),Math.cos(yawPitch.yaw))-angle(-S.headM.elements[8],-S.headM.elements[10]); rig.rotation.set(0,t,0);
-        v1.copy(S.headL).applyAxisAngle(UP,t); rig.position.set(walkPos.x-v1.x,0,walkPos.z-v1.z); }
+        v1.copy(S.headL).applyAxisAngle(UP,t); rig.position.set(walkPos.x-v1.x,EYE-S.headL.y,walkPos.z-v1.z); /* eyes at 1.70 m whether you sit or stand (Rob, 23 Dec); A sets it again */; }
       setTilt(); rig.updateMatrixWorld(true); S.headW.copy(S.headL).applyMatrix4(tilt.matrixWorld);
       // controllers
       let aim=null; const seen=[false,false];
