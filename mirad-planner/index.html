@@ -67,6 +67,23 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 .stats dt{font-size:12px;color:var(--muted)}
 .stats dd{margin:0;font-family:var(--font-display);font-size:18px;font-weight:500;font-variant-numeric:tabular-nums}
 .items{display:flex;flex-direction:column;gap:6px}
+/* tile picker: a small picture of the chosen tile beside each tile list, and a grid of pictures to choose from */
+.tpick{display:grid;grid-template-columns:58px minmax(0,1fr);gap:8px;align-items:center}
+.tpick .sw{width:58px;height:58px;border-radius:7px;border:1px solid var(--line);padding:0;cursor:pointer;background:var(--bg);overflow:hidden}
+.tpick .sw canvas{display:block;width:100%;height:100%}
+.tpick .sw:hover{border-color:var(--accent)}
+.tpick .tcol{display:flex;flex-direction:column;gap:4px;min-width:0}
+.tpick .tname{font-size:12.5px;color:var(--fg);line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tpick .tmore{font:inherit;font-size:12px;align-self:flex-start;border:1px solid var(--line);background:transparent;color:var(--fg);padding:4px 9px;border-radius:6px;cursor:pointer}
+.tpick .tmore[aria-expanded="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.tgrid{display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto;padding:2px 4px 4px 0}
+.tgrid .tg{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-top:4px}
+.tgrid .tl{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:6px}
+.tgrid button{font:inherit;display:flex;flex-direction:column;gap:3px;padding:3px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);cursor:pointer;text-align:left;min-width:0}
+.tgrid button canvas{display:block;width:100%;aspect-ratio:1;border-radius:4px}
+.tgrid button span{font-size:10.5px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tgrid button:hover{border-color:var(--accent)}
+.tgrid button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
 .psec{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:10px 0 2px}
 .psec:first-child{margin-top:0}
 .pick{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;align-items:center}
@@ -237,10 +254,12 @@ input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid 
 
     <fieldset>
       <legend>Tiles</legend>
-      <div class="row two">
-        <label>Walls<select id="wallTile"></select></label>
-        <label>Floor<select id="floorTile"></select></label>
-      </div>
+      <label>Walls<select id="wallTile"></select></label>
+      <div class="tpick" data-for="wallTile"></div>
+      <div class="tgrid" id="wallTileGrid" hidden></div>
+      <label>Floor<select id="floorTile"></select></label>
+      <div class="tpick" data-for="floorTile"></div>
+      <div class="tgrid" id="floorTileGrid" hidden></div>
       <button type="button" class="restart" id="restart">Start again from the start screen</button>
       <label class="check"><input type="checkbox" id="decor" checked> Towels, rugs and plants (decoration, not in the total)</label>
       <label class="check"><input type="checkbox" id="revDrag"> Reverse the mouse: dragging turns the view the other way</label>
@@ -477,6 +496,53 @@ function fillSelect(sel,all,q,keep){
   Object.entries(TILES[k]).forEach(([key,t])=>{ const g=t.brand?t.brand+" · real tiles Mirad sells":"Examples (look-alike)"; (groups[g]=groups[g]||[]).push([key,t]); });
   Object.entries(groups).sort((a,b)=>a[0].startsWith("Examples")?1:b[0].startsWith("Examples")?-1:0).forEach(([g,list])=>{ const og=document.createElement("optgroup"); og.label=g;
     list.forEach(([key,t])=>{ const o=document.createElement("option"); o.value=key; o.textContent=t.name; og.appendChild(o); }); $(id).appendChild(og); }); });
+// Tile picker (Rob): a small picture of the chosen tile next to each list, and "Show all with pictures" opens a grid of every tile.
+// The <select> stays the real input (presets, linked devices, undo all set it), so the pictures only follow and set its value.
+function tileThumb(t,px){ // a square patch two tiles wide (by the longer side), so tile shape and size show truly
+  const c=document.createElement("canvas"); c.width=c.height=px; const g=c.getContext("2d");
+  const span=2*Math.max(t.w,t.h), cw=px*t.w/span, ch=px*t.h/span; // one tile in thumbnail pixels
+  const tileAt=(src,sx,sy,sw,sh)=>{ for(let y=0;y<px;y+=2*ch) for(let x=0;x<px;x+=2*cw) g.drawImage(src,sx,sy,sw,sh,x,y,2*cw,2*ch); };
+  if(t.img){ // the maker's photo faces with grout joints
+    g.fillStyle=`rgb(${t.grout})`; g.fillRect(0,0,px,px);
+    const j=Math.max(1,px*(t.joint||0.2)/span), faces=[];
+    const draw=()=>{ g.fillStyle=`rgb(${t.grout})`; g.fillRect(0,0,px,px); let i=0;
+      for(let y=0;y<px;y+=ch) for(let x=0;x<px;x+=cw,i++){ const f=faces.length?faces[i%faces.length]:null;
+        g.save(); g.beginPath(); g.rect(x+j/2,y+j/2,cw-j,ch-j); g.clip(); g.translate(x+cw/2,y+ch/2); if(!t.keep&&(i%3===1)) g.rotate(Math.PI);
+        if(t.rot) g.rotate(Math.PI/2); const dw=t.rot?ch:cw, dh=t.rot?cw:ch;
+        if(f) g.drawImage(f,-dw/2,-dh/2,dw,dh); else { g.fillStyle=`rgb(${t.base})`; g.fillRect(-dw/2,-dh/2,dw,dh); } g.restore(); } };
+    draw(); let left=t.img.length;
+    t.img.forEach(src=>{ const im=new Image(); im.onload=()=>{ faces.push(im); if(--left===0||faces.length===1) draw(); }; im.onerror=()=>{ if(--left===0&&faces.length) draw(); }; im.src=src; });
+  } else { const tx=tileTex(t,Math.max(24,Math.ceil(Math.max(cw,ch)*1.5))).map.image; tileAt(tx,0,0,tx.width,tx.height); }
+  return c;
+}
+const TILE_THUMB=new Map(); // "wall:key" -> canvas, made once when first needed
+function thumbOf(k,key,px){ const id=k+":"+key+":"+px; if(!TILE_THUMB.has(id)) TILE_THUMB.set(id,tileThumb(TILES[k][key],px)); return TILE_THUMB.get(id); }
+function copyCanvas(src){ const c=document.createElement("canvas"); c.width=src.width; c.height=src.height; const draw=()=>{ c.getContext("2d").clearRect(0,0,c.width,c.height); c.getContext("2d").drawImage(src,0,0); }; draw(); [150,600,1500].forEach(ms=>setTimeout(draw,ms)); return c; } // photo faces arrive a moment later
+const tilePickers={};
+[["wallTile","wall"],["floorTile","floor"]].forEach(([id,k])=>{
+  const box=document.querySelector(`.tpick[data-for="${id}"]`), grid=$(id+"Grid"), sel=$(id);
+  const sw=document.createElement("button"); sw.type="button"; sw.className="sw"; sw.setAttribute("aria-label","Show all "+(k==="wall"?"wall":"floor")+" tiles with pictures");
+  const col=document.createElement("div"); col.className="tcol";
+  const nm=document.createElement("div"); nm.className="tname";
+  const more=document.createElement("button"); more.type="button"; more.className="tmore"; more.textContent="Show all with pictures"; more.setAttribute("aria-expanded","false");
+  col.append(nm,more); box.append(sw,col);
+  let built=false;
+  const buildGrid=()=>{ if(built) return; built=true;
+    [...sel.querySelectorAll("optgroup")].forEach(og=>{ const h=document.createElement("div"); h.className="tg"; h.textContent=og.label; const l=document.createElement("div"); l.className="tl";
+      [...og.querySelectorAll("option")].forEach(o=>{ const b=document.createElement("button"); b.type="button"; b.dataset.key=o.value; b.title=o.textContent;
+        const nmS=document.createElement("span"); nmS.textContent=TILES[k][o.value].name.replace(/^Tubądzin /,"");
+        b.append(copyCanvas(thumbOf(k,o.value,120)),nmS);
+        b.addEventListener("click",()=>{ if(sel.value!==o.value){ sel.value=o.value; sel.dispatchEvent(new Event("input")); } refresh(); });
+        l.appendChild(b); });
+      grid.append(h,l); }); };
+  const toggle=()=>{ const open=grid.hidden; if(open) buildGrid(); grid.hidden=!open; more.setAttribute("aria-expanded",String(open)); more.textContent=open?"Hide pictures":"Show all with pictures"; refresh(); if(open){ const on=grid.querySelector('button[aria-pressed="true"]'); if(on) on.scrollIntoView({block:"nearest"}); } };
+  sw.addEventListener("click",toggle); more.addEventListener("click",toggle);
+  let shown=null;
+  const refresh=()=>{ const key=sel.value; if(!TILES[k][key]) return;
+    if(shown!==key){ shown=key; sw.textContent=""; sw.appendChild(copyCanvas(thumbOf(k,key,116))); nm.textContent=TILES[k][key].name; sw.title=TILES[k][key].name; }
+    grid.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.key===key))); };
+  tilePickers[id]=refresh;
+});
 // left panel order (Rob): basin, bath, shower, WC, then taps, cupboards, extras and accessories. Only the display order; ITEMS keeps the placing order.
 const PANEL_ORDER=[["Main pieces",["vanity","tub","shower","wc","bidet","urinal"]],["Taps",["basintap","bathtap","showerset","showertap","concealedtap","showerhead","bidettap"]],["Cupboards",["underbasin","cabinet","mirror"]],["Screens, trays and heating",["tubscreen","showertray","radiator"]],["Seats, plates and pedestals",["wcseat","flushplate","pedestal"]],["Accessories",["brush","paper","soap","extra"]]];
 const PANEL_ITEMS=[]; PANEL_ORDER.forEach(([title,keys])=>keys.forEach((k,i)=>{ const it=ITEMS.find(x=>x.key===k); if(it) PANEL_ITEMS.push(Object.assign({},it,{section:i===0?title:null})); }));
@@ -551,6 +617,7 @@ function readState(){
   items.forEach(k=>{ const it=ITEMS.find(i=>i.key===k);
     if(it.multi){ multi[k]=[...document.querySelectorAll(`input[data-cat="${k}"]:checked`)].map(x=>byId(x.value)); if(!multi[k].length) multi[k]=[PRODUCTS.find(p=>p.cat===k)]; picks[k]=multi[k][0]; }
     else picks[k]=byId($("prod-"+k).value); });
+  Object.values(tilePickers).forEach(f=>f());
   return {L,W,H,door,win,notes,items,picks,multi,wallTile:TILES.wall[$("wallTile").value],floorTile:TILES.floor[$("floorTile").value]};
 }
 
@@ -639,12 +706,12 @@ function makeNoise(seed){
     return a+(b-a)*xf+(c-a)*yf+(a-b-c+d)*xf*yf; };
 }
 function fbm(n,x,y,oct){ let v=0,a=0.5,f=1,s=0; for(let i=0;i<oct;i++){ v+=a*n(x*f,y*f); s+=a; a*=0.5; f*=2.03; } return v/s; }
-function tileTex(t){
-  const key=t.name; if(tileCache.has(key)) return tileCache.get(key);
+function tileTex(t,px){ // px: pixels per tile (default 512); small values make the tile picker's thumbnails
+  const R=px||512, key=t.name+(px?"@"+px:""); if(tileCache.has(key)) return tileCache.get(key);
   if(t.img) return photoTileTex(t);
-  const ratio=t.h/t.w; let tw=512, th=Math.round(512*ratio);
-  if(th>512){ th=512; tw=Math.round(512/ratio); }
-  tw=Math.max(128,tw); th=Math.max(128,th);
+  const ratio=t.h/t.w; let tw=R, th=Math.round(R*ratio);
+  if(th>R){ th=R; tw=Math.round(R/ratio); }
+  tw=Math.max(R/4,tw); th=Math.max(R/4,th);
   const W=tw*2, H=th*2;
   const c=document.createElement("canvas"); c.width=W; c.height=H; const g=c.getContext("2d");
   const cb=document.createElement("canvas"); cb.width=W; cb.height=H; const gb=cb.getContext("2d");
@@ -654,7 +721,7 @@ function tileTex(t){
   const jm=(t.joint||0.3), jx=Math.max(2,tw*jm/t.w), jy=Math.max(2,th*jm/t.h), bev=t.bevel||0.9; // ~3 mm joint
   // terrazzo chips, drawn first into a lookup
   let chips=null;
-  if(t.style==="terrazzo"){ chips=[]; for(let i=0;i<900;i++) chips.push({x:r()*W,y:r()*H,rad:1.5+r()*r()*9,col:[[120,118,112],[190,150,120],[90,95,100],[235,232,226]][Math.floor(r()*4)]}); }
+  if(t.style==="terrazzo"){ chips=[]; for(let i=0;i<900;i++) chips.push({x:r()*W,y:r()*H,rad:(1.5+r()*r()*9)*R/512,col:[[120,118,112],[190,150,120],[90,95,100],[235,232,226]][Math.floor(r()*4)]}); }
   for(let y=0;y<H;y++) for(let x=0;x<W;x++){
     const ti=Math.floor(x/tw)+2*Math.floor(y/th), u=x/tw+ti*3.7, v=y/th+ti*5.3; // each tile gets its own patch of noise
     let k=1, vein=0;
