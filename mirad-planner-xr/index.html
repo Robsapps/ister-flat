@@ -2359,6 +2359,7 @@ const XR=(()=>{
 
   // ----- things that live in real-room coordinates (children of the rig) -----
   const rig=new THREE.Group(); rig.name="xr-rig";
+  const tilt=new THREE.Group(); tilt.name="xr-tilt"; tilt.matrixAutoUpdate=false; rig.add(tilt); // VR look up/down: tips the view about the head; level (identity) everywhere else
   const accent=0x19b5cf;
   const reticle=new THREE.Mesh(new THREE.RingGeometry(0.055,0.075,40).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:accent,depthTest:false,transparent:true})); reticle.renderOrder=20;
   const dot=new THREE.Mesh(new THREE.CircleGeometry(0.012,16).rotateX(-Math.PI/2),reticle.material); reticle.add(dot);
@@ -2369,10 +2370,11 @@ const XR=(()=>{
   const pc=document.createElement("canvas"); pc.width=1024; pc.height=512; const ptex=new THREE.CanvasTexture(pc); ptex.encoding=THREE.sRGBEncoding;
   const panel=new THREE.Mesh(new THREE.PlaneGeometry(0.7,0.35),new THREE.MeshBasicMaterial({map:ptex,transparent:true,depthTest:false,toneMapped:false})); panel.renderOrder=30;
   const catcher=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),new THREE.ShadowMaterial({opacity:0.28})); catcher.receiveShadow=true; catcher.position.y=0.002; // soft shadows on the real floor
-  [reticle,pin,span,panel,...rays].forEach(o=>{ o.visible=false; rig.add(o); });
+  [reticle,pin,span,panel,...rays].forEach(o=>{ o.visible=false; tilt.add(o); });
 
   let S=null; // the running session's state
   const v1=new THREE.Vector3(), v2=new THREE.Vector3(), q1=new THREE.Quaternion(), UP=new THREE.Vector3(0,1,0);
+  const TURN_RATE=Math.PI/2, PITCH_RATE=Math.PI/3, PITCH_MAX=Math.PI*55/180; // radians a second at full stick, and the furthest the view tips up or down
   const angle=(x,z)=>Math.atan2(-z,x); // heading of a floor direction; turning the rig by t adds t to it
 
   function say(lines,hold){ if(!S) return; const arr=[].concat(lines);
@@ -2394,7 +2396,7 @@ const XR=(()=>{
       if(p.floor) p.floor.visible=S.tiles>=1; p.walls.forEach(g=>{ g.visible=S.tiles>=2; g.children.forEach(m=>{ if(m.material&&m.material.map){ m.material.opacity=1; m.material.depthWrite=true; } m.castShadow=S.tiles>=2; }); });
       fixtures.forEach(f=>f.visible=true);
       catcher.scale.set(dims.L+1,1,dims.W+1); catcher.visible=S.placed&&S.tiles===0; }
-    else { fadeWalls(); catcher.visible=false; }
+    else { fadeWalls(); catcher.visible=false; ceiling.visible=true; room.traverse(o=>{ if(o.userData.walkOnly) o.visible=true; }); } // VR: always a ceiling overhead, whatever view the planner was in
     if(carry){ scene.remove(carry.box); carry=null; } S.grab=-1; S.press=null;
     room.updateMatrixWorld(true); S.boxes=fixtures.map(f=>({f,box:new THREE.Box3().setFromObject(f)}));
     fixtures.forEach(f=>f.traverse(c=>{ if(c.userData.tapKey) S.boxes.unshift({f,tap:c,box:new THREE.Box3().setFromObject(c).expandByScalar(0.04)}); })); // each tap (bath, basin) is its own target, a little larger so it is easy to hit
@@ -2406,7 +2408,7 @@ const XR=(()=>{
   const aimDot=new THREE.Mesh(new THREE.SphereGeometry(0.012,12,8),new THREE.MeshBasicMaterial({color:0xffffff,depthTest:false,transparent:true})); aimDot.renderOrder=21; aimDot.visible=false;
   const xrRay=new THREE.Ray(), hitP=new THREE.Vector3();
   function pointAt(i){ // nearest item whose box the controller's ray enters
-    xrRay.origin.copy(rays[i].position).applyMatrix4(rig.matrixWorld); xrRay.direction.set(0,0,-1).applyQuaternion(rays[i].quaternion).transformDirection(rig.matrixWorld);
+    xrRay.origin.copy(rays[i].position).applyMatrix4(tilt.matrixWorld); xrRay.direction.set(0,0,-1).applyQuaternion(rays[i].quaternion).transformDirection(tilt.matrixWorld);
     let best=null, bd=6; for(const b of S.boxes){ if(!b.f.visible||b.box.containsPoint(xrRay.origin)) continue; if(xrRay.intersectBox(b.box,hitP)){ const d=hitP.distanceTo(xrRay.origin)-(b.tap?10:0); if(d<bd){ bd=d; best={f:b.f,tap:b.tap,box:b.box,point:hitP.clone()}; } } } // a tap wins over the bath it sits on
     return best; }
   // Where a held item should go. The controller's ray is steadied, then followed to the wall or floor it lands on, so the item sits under the
@@ -2414,7 +2416,7 @@ const XR=(()=>{
   // The planner's own moveCarry() does the placing: it is handed a straight-down ray through the spot we chose.
   const sm={o:new THREE.Vector3(),d:new THREE.Vector3(),p:new THREE.Vector3(),wall:"",ok:false}, WN={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
   function aimCarry(i,dt,fresh){
-    v1.copy(rays[i].position).applyMatrix4(rig.matrixWorld); v2.set(0,0,-1).applyQuaternion(rays[i].quaternion).transformDirection(rig.matrixWorld);
+    v1.copy(rays[i].position).applyMatrix4(tilt.matrixWorld); v2.set(0,0,-1).applyQuaternion(rays[i].quaternion).transformDirection(tilt.matrixWorld);
     if(fresh||!sm.ok){ sm.o.copy(v1); sm.d.copy(v2); } else { const a=1-Math.exp(-dt/0.07); sm.o.lerp(v1,a); sm.d.lerp(v2,a).normalize(); }
     const hx=dims.L/2, hz=dims.W/2, o=sm.o, d=sm.d, big=1e9;
     const ox=clamp(o.x,-hx+0.01,hx-0.01), oy=clamp(o.y,0.01,dims.H-0.01), oz=clamp(o.z,-hz+0.01,hz-0.01); // treat a hand outside the room as just inside it
@@ -2458,7 +2460,7 @@ const XR=(()=>{
 
   // ----- headset: the carousel of other models, like the one on the page -----
   // A short pull of the trigger on an item opens it: the models float in an arc in front of you. Point at one and pull the trigger to put it in the room.
-  const car=new THREE.Group(); car.visible=false; rig.add(car);
+  const car=new THREE.Group(); car.visible=false; tilt.add(car);
   const mkText=(w,h,pw,ph)=>{ const c=document.createElement("canvas"); c.width=w; c.height=h; const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; const m=new THREE.Mesh(new THREE.PlaneGeometry(pw,ph),new THREE.MeshBasicMaterial({map:t,transparent:true,depthTest:false,toneMapped:false})); m.renderOrder=31; m.userData.c=c; return m; };
   const drawText=(m,lines)=>{ const c=m.userData.c, x=c.getContext("2d"), W=c.width, H=c.height, r=28; x.clearRect(0,0,W,H); x.fillStyle="rgba(12,22,26,.88)"; x.beginPath(); x.moveTo(r,0); x.arcTo(W,0,W,H,r); x.arcTo(W,H,0,H,r); x.arcTo(0,H,0,0,r); x.arcTo(0,0,W,0,r); x.fill();
     x.textAlign="center"; x.textBaseline="middle"; const n=lines.length, lh=(H-24)/n; lines.forEach((t,i)=>{ x.font=`${i?500:600} ${Math.round(lh*(i?0.56:0.66))}px system-ui, sans-serif`; x.fillStyle=i?"#cfe6ec":"#fff"; x.fillText(t,W/2,12+lh*(i+0.5),W-48); }); m.material.map.needsUpdate=true; };
@@ -2493,6 +2495,11 @@ const XR=(()=>{
     const t=angle(w.d[0],w.d[1])-angle(b.x-a.x,b.z-a.z);
     rig.rotation.set(0,t,0); v1.copy(a).applyAxisAngle(UP,t);
     rig.position.set(w.o[0]-dims.L/2-v1.x,-a.y,w.o[1]-dims.W/2-v1.z); rig.updateMatrixWorld(true); }
+  const tm=new THREE.Matrix4(), tq=new THREE.Quaternion(), tax=new THREE.Vector3();
+  function setTilt(){ // tip the view about the head, around the head's own left-right line, so up/down stays up/down whichever way you face
+    const p=S&&S.mode==="vr"?S.pitch||0:0; if(!p){ tilt.matrix.identity(); return; }
+    const m=S.headM.elements, h=S.headL; tax.set(m[0],0,m[2]); if(tax.lengthSq()<1e-6) tax.set(1,0,0); tax.normalize(); tq.setFromAxisAngle(tax,p);
+    tilt.matrix.makeTranslation(h.x,h.y,h.z).multiply(tm.makeRotationFromQuaternion(tq)).multiply(tm.makeTranslation(-h.x,-h.y,-h.z)); }
   function turnRig(t,cx,cz){ // turn about a point given in scene coordinates
     v1.set(rig.position.x-cx,0,rig.position.z-cz).applyAxisAngle(UP,t); rig.position.x=cx+v1.x; rig.position.z=cz+v1.z; rig.rotation.y+=t; }
   function slideRoom(rx,rz){ // make the bathroom appear moved by (rx,rz) metres in the real room
@@ -2542,7 +2549,10 @@ const XR=(()=>{
       if(left&&(sx||sy)){ const sp=1.4*dt; // walk: move the rig, keep the head inside the room
         const mx=(v1.x*sx-v2.x*sy)*sp, mz=(v1.z*sx-v2.z*sy)*sp; v1.set(mx,0,mz).applyAxisAngle(UP,rig.rotation.y);
         const h=S.headW, k=0.2, nx=clamp(h.x+v1.x,-dims.L/2+k,dims.L/2-k), nz=clamp(h.z+v1.z,-dims.W/2+k,dims.W/2-k); rig.position.x+=nx-h.x; rig.position.z+=nz-h.z; h.x=nx; h.z=nz; }
-      if(!left){ if(Math.abs(x)>0.6&&!st.snapped){ st.snapped=true; turnRig(x>0?-Math.PI/6:Math.PI/6,S.headW.x,S.headW.z); } else if(Math.abs(x)<0.3) st.snapped=false; }
+      if(!left){ // right stick: smooth turning left/right and looking up/down; a light push turns slowly, a full push about 90 degrees a second
+        const ease=v=>Math.sign(v)*Math.pow((Math.abs(v)-0.18)/0.82,1.6);
+        if(sx) turnRig(-ease(sx)*TURN_RATE*dt,S.headW.x,S.headW.z);
+        if(sy) S.pitch=clamp((S.pitch||0)-ease(sy)*PITCH_RATE*dt,-PITCH_MAX,PITCH_MAX); }
     } else if(S.placed){
       if(left&&(sx||sy)){ const sp=0.5*dt; slideRoom((v1.x*sx-v2.x*sy)*sp,(v1.z*sx-v2.z*sy)*sp); }
       if(!left&&sx) turnRig(sx*0.6*dt,0,0);
@@ -2552,18 +2562,19 @@ const XR=(()=>{
     const i=left?0:1, rpt=(name,on)=>{ if(!on){ st[name+"T"]=0; return false; } const t=performance.now(); if(!st[name+"T"]){ st[name+"T"]=t+550; return true; } if(t>st[name+"T"]){ st[name+"T"]=t+280; return true; } return false; }; // hold the button to keep stepping
     if(S.hover[i]&&!carry&&S.placed){ if(rpt("a",b(4))) otherModel(i,1); if(rpt("b",b(5))) otherModel(i,-1); return; }
     if(S.mode==="ar"){ if(a) act.tiles(); if(bb) act.again(); }
-    else if(a||bb){ S.needStart=true; say(["Back at the door"],2500); } }
+    else if(a||bb){ S.needStart=true; S.pitch=0; say(["Back at the door"],2500); } }
 
   function frame(time,xf){ if(!S||!xf) return;
     const dt=Math.min(0.05,(time-(S.t||time))/1000); S.t=time;
     const ref=renderer.xr.getReferenceSpace(), pose=ref&&xf.getViewerPose(ref);
     if(room!==S.room) applyVis(); // the planner rebuilt the room (a model finished loading)
+    if(S.mode==="vr"&&ceiling&&!ceiling.visible) ceiling.visible=true; // a view change on a linked tablet must not take the ceiling away
     if(pose){ const p=pose.transform.position, o=pose.transform.orientation;
       S.head=true; S.headM.compose(v1.set(p.x,p.y,p.z),q1.set(o.x,o.y,o.z,o.w),v2.set(1,1,1)); S.headL.set(p.x,p.y,p.z);
       if(S.needStart){ S.needStart=false; // VR: stand just inside the door, looking into the room
         const t=angle(Math.sin(yawPitch.yaw),Math.cos(yawPitch.yaw))-angle(-S.headM.elements[8],-S.headM.elements[10]); rig.rotation.set(0,t,0);
         v1.copy(S.headL).applyAxisAngle(UP,t); rig.position.set(walkPos.x-v1.x,0,walkPos.z-v1.z); }
-      rig.updateMatrixWorld(true); S.headW.copy(S.headL).applyMatrix4(rig.matrixWorld);
+      setTilt(); rig.updateMatrixWorld(true); S.headW.copy(S.headL).applyMatrix4(tilt.matrixWorld);
       // controllers
       let aim=null; const seen=[false,false];
       for(const src of xf.session.inputSources){ if(src.targetRayMode!=="tracked-pointer") continue;
@@ -2578,8 +2589,9 @@ const XR=(()=>{
         if(S.press&&!carry){ const pr=S.press; pointAt(pr.i); if(performance.now()-pr.t>280||xrRay.direction.angleTo(pr.dir)>0.07){ S.press=null; S.hover[pr.i]=pr.h; grab(pr.i); } } // held or dragged: move it
         for(let i=1;i>=0;i--){ S.hover[i]=seen[i]&&!carry?pointAt(i):null; if(S.hover[i]&&(!shown||S.lastHand===i)) shown=S.hover[i]; }
         if(carry&&S.grab>=0){ if(seen[S.grab]){ aimCarry(S.grab,dt); moveCarry({xrRay}); } shown=null; }
-        glow.visible=!!shown; aimDot.visible=!!shown||!!(carry&&S.grab>=0); tag.visible=!!shown; if(shown){ glow.box.copy(shown.box); aimDot.position.copy(shown.point); shown.box.getCenter(v1); tag.position.set(v1.x,Math.min(shown.box.max.y+0.09,2.25),v1.z); tag.rotation.set(0,Math.atan2(S.headW.x-v1.x,S.headW.z-v1.z),0); tag.scale.setScalar(clamp(S.headW.distanceTo(v1)*0.6,0.7,2.4)); } // the hint grows with distance so it stays readable
+        glow.visible=!!shown; aimDot.visible=!!shown||!!(carry&&S.grab>=0); tag.visible=false; if(shown){ glow.box.copy(shown.box); aimDot.position.copy(shown.point); shown.box.getCenter(v1); tag.position.set(v1.x,Math.min(shown.box.max.y+0.09,2.25),v1.z); tag.rotation.set(0,Math.atan2(S.headW.x-v1.x,S.headW.z-v1.z),0); tag.scale.setScalar(clamp(S.headW.distanceTo(v1)*0.6,0.7,2.4)); } // the hint grows with distance so it stays readable
       } else { glow.visible=aimDot.visible=tag.visible=false; }
+      // no text hint over the pointed item any more (Rob found it unnecessary): the blue box alone shows what is pointed at
       // where the floor is being pointed at
       if(S.mode==="ar"&&!S.placed){ S.hit=null;
         if(S.hitSrc){ const hr=xf.getHitTestResults(S.hitSrc); if(hr.length){ const hp=hr[0].getPose(ref); if(hp){ const q=hp.transform.position; S.hit=new THREE.Vector3(q.x,q.y,q.z); } } }
@@ -2601,7 +2613,7 @@ const XR=(()=>{
     S={mode,session,prev,handheld:!!session.domOverlayState||(isPhone&&mode==="ar"),placed:mode==="vr",tiles:0,pads:[{},{}],head:false,headM:new THREE.Matrix4(),headL:new THREE.Vector3(),headW:new THREE.Vector3(),needStart:mode==="vr",panelUntil:0,room:null,boxes:null,hover:[null,null],grab:-1,press:null,car:null,lastHand:1,hit:null,hitSrc:null,wantHit:false,lastSrc:null};
     if(swapper) closeSwapper();
     setView("walk"); orbit.enabled=false; $("pad").hidden=true;
-    rig.position.set(0,0,0); rig.rotation.set(0,0,0); scene.add(rig); scene.add(catcher); scene.add(glow); scene.add(aimDot); scene.add(tag); rig.add(camera);
+    rig.position.set(0,0,0); rig.rotation.set(0,0,0); scene.add(rig); scene.add(catcher); scene.add(glow); scene.add(aimDot); scene.add(tag); tilt.matrix.identity(); tilt.add(camera);
     if(mode==="ar"){ scene.background=null; renderer.setClearColor(0x000000,0); }
     if(isHeadset) winLight.castShadow=false; // one shadow light is plenty for a headset's chip
     renderer.xr.enabled=true; renderer.xr.setReferenceSpaceType("local-floor");
@@ -2619,7 +2631,7 @@ const XR=(()=>{
     if(mode==="ar"&&session.requestHitTestSource&&S.handheld){ S.wantHit=true;
       session.requestReferenceSpace("viewer").then(vs=>session.requestHitTestSource({space:vs})).then(h=>{ if(S) S.hitSrc=h; }).catch(()=>{ if(S) S.wantHit=false; }); }
     if(S.handheld) ui.classList.add("on");
-    if(mode==="ar") startPlacing(); else { applyVis(); say(["You are standing in the bathroom","Left stick: walk · right stick: turn","Point at an item: pull the trigger for other models","Hold the trigger on an item to move it","Meta button: leave"],16000); }
+    if(mode==="ar") startPlacing(); else { applyVis(); say(["You are standing in the bathroom","Left stick: walk · right stick: turn, look up or down","Point at an item: pull the trigger for other models","Hold the trigger on an item to move it","Meta button: leave"],16000); }
     renderer.setAnimationLoop(frame);
   }
   function finish(){ if(!S) return; closeCar(); const prev=S.prev; S=null;
@@ -2627,7 +2639,7 @@ const XR=(()=>{
     ui.classList.remove("on"); touches.clear();
     [reticle,pin,span,panel,...rays].forEach(o=>o.visible=false); catcher.visible=false; glow.visible=aimDot.visible=false; scene.remove(glow); scene.remove(aimDot); scene.remove(tag); tag.visible=false; car.visible=false;
     if(carry){ scene.remove(carry.box); carry=null; }
-    scene.remove(catcher); rig.remove(camera); scene.remove(rig); camera.position.set(0,1.6,0); camera.quaternion.set(0,0,0,1); camera.scale.set(1,1,1); camera.updateMatrixWorld(true);
+    scene.remove(catcher); tilt.remove(camera); tilt.matrix.identity(); scene.remove(rig); camera.position.set(0,1.6,0); camera.quaternion.set(0,0,0,1); camera.scale.set(1,1,1); camera.updateMatrixWorld(true);
     scene.background=prev.bg; setSceneBg(); winLight.castShadow=prev.winShadow;
     build(readState()); setView(prev.view); resize(); invalidate(); }
 
